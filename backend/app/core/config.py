@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     deepseek_api_key: str
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     default_model: str = "deepseek-chat"
+    default_user_id: str = "default_user"
 
     class Config:
         env_file = ".env"

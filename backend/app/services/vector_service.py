@@ -1,5 +1,6 @@
+from sqlalchemy.engine import row
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, delete, func
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -42,7 +43,7 @@ class VectorService:
         file_path: str,
         file_name: str,
         content: str,
-        user_id: str = "default",
+        user_id: str = settings.default_user_id,
         metadata: Dict[str, Any] = None
     ) -> int:
         """
@@ -90,7 +91,7 @@ class VectorService:
     async def search_similar(
             db: AsyncSession,
             query: str,
-            user_id: str = "default",
+            user_id: str = settings.default_user_id,
             top_k: int = 3
     ) -> List[str]:
         """向量检索： 根据用户问题，在知识库中查找最相关的文档片段"""
@@ -109,3 +110,41 @@ class VectorService:
         result = await db.execute(stmt)
         chunks = result.scalars().all()
         return [chunk.content for chunk in chunks]
+
+    @staticmethod
+    async def list_documents(db: AsyncSession, user_id: str = settings.default_user_id) -> List[dict]:
+        """列出该用户已入库的所有文档（文件名聚合）"""
+        stmt = select(
+            DocumentChunk.source_file,
+            func.count(DocumentChunk.id).label("chunk_count"),
+            func.sum(func.length(DocumentChunk.content)).label("total_chars"),
+            func.max(DocumentChunk.created_at).label("last_time"),
+        ).where(
+            DocumentChunk.user_id == user_id
+        ).group_by(
+            DocumentChunk.source_file
+        ).order_by(
+            func.max(DocumentChunk.created_at).desc()
+        )
+        result = await db.execute(stmt)
+        rows = result.all()
+        return [
+            {
+                "file_name": row.source_file,
+                "chunk_count": row.chunk_count,
+                "total_chars": int(row.total_chars or 0),
+                "last_time": row.last_time.strftime("%Y-%m-%d %H:%M:%S") if row.last_time else "",
+            }
+            for row in rows
+        ]
+
+    @staticmethod
+    async def delete_document(db: AsyncSession, source_file: str, user_id: str = settings.default_user_id) -> int:
+        """删除某个文档的全部向量分块，返回删除的块数"""
+        stmt = delete(DocumentChunk).where(
+            DocumentChunk.source_file == source_file,
+            DocumentChunk.user_id == user_id
+        )
+        result = await db.execute(stmt)
+        await db.commit()
+        return result.rowcount or 0
