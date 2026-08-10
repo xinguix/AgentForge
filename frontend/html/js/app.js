@@ -583,7 +583,7 @@ async function refreshDocList() {
   const box = $("#docList");
   if (!box) return;
   try {
-    const docs = await API.listDocuments();
+    const { documents: docs } = await API.listDocuments();
     if (!docs.length) {
       box.innerHTML = '<div class="list-empty">暂无文档，先上传一个</div>';
       return;
@@ -591,10 +591,10 @@ async function refreshDocList() {
     box.innerHTML = docs.map(d => `
       <div class="doc-row">
         <div class="doc-main">
-          <span class="doc-name" title="${escapeHtml(d.filename)}">${escapeHtml(d.filename)}</span>
+          <span class="doc-name" title="${escapeHtml(d.file_name)}">${escapeHtml(d.file_name)}</span>
           <span class="doc-meta">${d.chunk_count} 块 · ${d.total_chars} 字符 · ${escapeHtml(d.last_time || "")}</span>
         </div>
-        <button class="btn-del" data-name="${escapeHtml(d.filename)}" title="删除文档">
+        <button class="btn-del" data-name="${escapeHtml(d.file_name)}" title="删除文档">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
           删除
         </button>

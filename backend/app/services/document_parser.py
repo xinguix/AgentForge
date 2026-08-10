@@ -42,23 +42,23 @@ class DocumentParser:
         return str(file_path)
 
     @staticmethod
-    async def extract_text_from_pdf(file_path: str) -> str:
+    async def extract_text_from_pdf(file_path: str) -> List[tuple[int, str]]:
         """从PDF提取文本"""
-        text = ""
+        pages = []
         try:
             with open(file_path, "rb") as f:
             #with语句：上下文管理器，用来打开文件。好处：无论是否发生异常，文件都会自动关闭，避免资源泄露
             #open(file_path, "rb"): 以二进制读模式打开文件
                 reader = pypdf.PdfReader(f)
-                for page in reader.pages:
+                for page_no, page in enumerate(reader.pages, 1):
                     page_text = page.extract_text()
                     if page_text:
-                        text += page_text + "\n"
+                        pages.append((page_no, page_text.strip()))
                         #将当前页文本追加到text变量末尾，并加一个换行符
         except Exception as e:
             raise ValueError(f"PDF 解析失败：{str(e)}")
 
-        return text.strip()  #.strip:去掉首尾的空白字符
+        return pages  #.strip:去掉首尾的空白字符
 
     @staticmethod
     async def extract_text_form_markdown(file_path: str) -> str:
@@ -96,16 +96,16 @@ class DocumentParser:
             raise ValueError(f"DOCX 解析失败:{str(e)}")
 
     @staticmethod
-    async def parse_document(file_path: str) -> str:
+    async def parse_document(file_path: str) -> List[tuple[int, str]]:
         """根据文件扩展名自动选择解析器"""
         ext = Path(file_path).suffix.lower()
         if ext == ".pdf":
             return await DocumentParser.extract_text_from_pdf(file_path)
         elif ext == ".md":
-            return await DocumentParser.extract_text_form_markdown(file_path)
+            return [(None, await DocumentParser.extract_text_form_markdown(file_path))]
         elif ext == ".txt":
-            return await DocumentParser.extract_text_from_txt(file_path)
+            return [(None, await DocumentParser.extract_text_from_txt(file_path))]
         elif ext == ".docx":
-            return await DocumentParser.extract_text_from_docx(file_path)
+            return [(None, await DocumentParser.extract_text_from_docx(file_path))]
         else:
             raise ValueError(f"不支持的文件格式：{ext}")

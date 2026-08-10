@@ -42,7 +42,7 @@ class VectorService:
         db: AsyncSession,
         file_path: str,
         file_name: str,
-        content: str,
+        pages: List[tuple[int, str]],
         user_id: str = settings.default_user_id,
         metadata: Dict[str, Any] = None
     ) -> int:
@@ -52,34 +52,41 @@ class VectorService:
         """
         #1.分块
         splitter = get_text_splitter()
-        chunks = splitter.split_text(content)
-
-        if not chunks:
-            return 0
-
-        #2.获取Embedding模型
         model = get_embedding_model()
 
-        #3.批量生成向量（批量编码，速度快）
-        # 注意：bge模型输入建议加上“query：” 或 "passage:" 前缀，但索引是用默认即可
-        embeddings = model.encode(chunks, convert_to_numpy=True)
-        #chunks:这是一个列表，比如【段落1， 段落2】。encode会一次性把这三句话全部算完
-        #convert_to_numpy=True 告诉函数返回numpy数组，而不是pytorch张量
-
-        #4.构造数据库对象并批量拆入
         chunk_objs = []
-        for i, (chunk_text, embedding_vector) in enumerate(zip(chunks, embeddings)):
-        #enumeratr:给配对加上序号i，从0开始，知道这是第几个分块
-        #zip(chunks, embeddings):把【“段落1”，“段落2”】和[[0.1,0.2],[0.3,0.4]]按位置配对打包
-            chunk_obj = DocumentChunk(
-                source_file=file_name,
-                user_id=user_id,
-                content=chunk_text,
-                chunk_metadata=metadata or {"chunk_index": i, "source_path": file_path},
-                embedding=embedding_vector.tolist(),  #numpy数组转成python列表
-            )
-            chunk_objs.append(chunk_obj)
+        chunk_index = 0
+        for page_no, page_text in pages:
+            if not page_text:
+                continue
+            chunks = splitter.split_text(page_text)
+            if not chunks:
+                continue
 
+            #3.批量生成向量（批量编码，速度快）
+            # 注意：bge模型输入建议加上“query：” 或 "passage:" 前缀，但索引是用默认即可
+            embeddings = model.encode(chunks, convert_to_numpy=True)
+            #chunks:这是一个列表，比如【段落1， 段落2】。encode会一次性把这三句话全部算完
+            #convert_to_numpy=True 告诉函数返回numpy数组，而不是pytorch张量
+
+            #4.构造数据库对象并批量拆入
+            for chunk_text, embedding_vector in zip(chunks, embeddings):
+            #enumeratr:给配对加上序号i，从0开始，知道这是第几个分块
+            #zip(chunks, embeddings):把【“段落1”，“段落2”】和[[0.1,0.2],[0.3,0.4]]按位置配对打包
+                chunk_metadata = {"page_number": page_no, "chunk_index": chunk_index}
+                if metadata:
+                    chunk_metadata.update(metadata)
+                chunk_objs.append(DocumentChunk(
+                    source_file=file_name,
+                    user_id=user_id,
+                    content=chunk_text,
+                    chunk_metadata=chunk_metadata,
+                    embedding=embedding_vector.tolist(),  #numpy数组转成python列表
+                ))
+                chunk_index += 1
+
+        if not chunk_objs:
+            return 0
         db.add_all(chunk_objs)
         #add_all：把这些对象打包成一条SQL语句一次性发给PostgreSQL,数据库一次性就能全插进去，速度极快
         await db.commit()
@@ -109,7 +116,10 @@ class VectorService:
 
         result = await db.execute(stmt)
         chunks = result.scalars().all()
-        return [chunk.content for chunk in chunks]
+        return [{"content" : chunk.content,
+                 "source_file" : chunk.source_file,
+                 "page_number" : (chunk.chunk_metadata or {}).get("page_number")}
+                for chunk in chunks]
 
     @staticmethod
     async def list_documents(db: AsyncSession, user_id: str = settings.default_user_id) -> List[dict]:

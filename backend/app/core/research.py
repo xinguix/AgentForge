@@ -5,6 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.runnables import RunnableConfig
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .config import settings
 from .database import AsyncSessionLocal
 from .state import AgentState
 from ..services.trace_service import TraceService
@@ -124,7 +125,7 @@ async def research_node(state: AgentState, config: RunnableConfig) -> dict:
             )
         raise
 
-async def hybrid_search(query: str, db: AsyncSession, user_id: str="default") -> str:
+async def hybrid_search(query: str, db: AsyncSession, user_id: str=settings.default_user_id) -> str:
     """
     混合检索：根据query内容决定检索策略，返回整合后的文本摘要
     """
@@ -136,7 +137,13 @@ async def hybrid_search(query: str, db: AsyncSession, user_id: str="default") ->
 
     if internal_chunks:
         results.append("【企业内部知识库】")
-        results.extend(f"- {chunk}" for chunk in internal_chunks)
+        for chunk in internal_chunks:
+            source = chunk.get("source_file")
+            page_no = chunk.get("page_number")
+            if page_no:
+                results.append(f"- [{source} 第{page_no}页] {chunk['content']}")
+            else:
+                results.append(f"- [{source}] {chunk['content']}")
 
     if web_result and not web_result.startswith("搜索失败"):
         results.append("【互联网搜索结果】")
