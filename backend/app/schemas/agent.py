@@ -31,11 +31,6 @@ class AgentCreate(BaseModel):
         description="绑定的工具列表"
     )
 
-    knowledge_bindings: Optional[list[str]] = Field(
-        default=[],
-        description="绑定的知识库D列表"
-    )
-
 #2.返回给前端时，包含数据库生成的字段（id,time）
 class AgentResponse(BaseModel):
     id: str
@@ -44,7 +39,6 @@ class AgentResponse(BaseModel):
     model: str
     system_prompt: Optional[str]
     tools: List[str]
-    knowledge_bindings: List[str]
     created_at: datetime
     updated_at: datetime
 
@@ -60,4 +54,3 @@ class AgentUpdate(BaseModel):
     model: Optional[str] = None
     system_prompt: Optional[str] = None
     tools: Optional[List[str]] = None
-    knowledge_bindings: Optional[List[str]] = None

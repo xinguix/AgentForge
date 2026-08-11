@@ -78,7 +78,12 @@ async def research_node(state: AgentState, config: RunnableConfig) -> dict:
         query = current_step.description
         print(f"Research Agent 正在搜索: {query}")
 
-        search_result = await hybrid_search(query, db)
+        #工具白名单：tools为空 = 未配置 = 保持双查默认
+        tools = (state.get("agent_config") or {}).get("tools") or []
+        use_web = not tools or "web_search" in tools
+        use_kb = not tools or "knowledge_base" in tools
+
+        search_result = await hybrid_search(query, db, use_web=use_web, use_kb=use_kb)
         #格式化结果为结构化记录（方便Trace 可视化）
         step_record = {
             "step_id": current_step.step_id,
@@ -125,26 +130,38 @@ async def research_node(state: AgentState, config: RunnableConfig) -> dict:
             )
         raise
 
-async def hybrid_search(query: str, db: AsyncSession, user_id: str=settings.default_user_id) -> str:
+async def hybrid_search(query: str, db: AsyncSession, user_id: str=settings.default_user_id, use_web: bool = True, use_kb: bool=True) -> str:
     """
-    混合检索：根据query内容决定检索策略，返回整合后的文本摘要
+    混合检索：按开关决定检索通道（联网、知识库、双查），返回整合后的文本摘要
     """
-    #永远双查：始终并行执行联网+内部检索，返回整合后的文本摘要
     results =[]
-    web_task = web_search(query, max_results=2)
-    internal_task = VectorService.search_similar(db, query, user_id, top_k=5)
-    web_result, internal_chunks = await asyncio.gather(web_task, internal_task)
+    web_result = None
+    internal_chunks = None
+    if use_web and use_kb:
+        web_result, internal_chunks = await asyncio.gather(
+            web_search(query, max_results=2),
+            VectorService.search_similar(db, query, user_id, top_k=5),
+        )
+    elif use_web:
+        web_result = await web_search(query, max_results=2)
+    elif use_kb:
+        internal_chunks = await VectorService.search_similar(db, query, user_id, top_k=5)
 
     if internal_chunks:
-        results.append("【企业内部知识库】")
-        for chunk in internal_chunks:
-            source = chunk.get("source_file")
-            page_no = chunk.get("page_number")
-            if page_no:
-                results.append(f"- [{source} 第{page_no}页] {chunk['content']}")
-            else:
-                results.append(f"- [{source}] {chunk['content']}")
+        hits = [c for c in internal_chunks
+                if c.get("score", 0.0) >= settings.vector_similarity_threshold]
+        if hits:
+            results.append("【企业内部知识库】")
+            for chunk in hits:
+                source = chunk.get("source_file")
+                page_no = chunk.get("page_number")
+                if page_no:
+                    results.append(f"- [{source} 第{page_no}页] {chunk['content']}")
+                else:
+                    results.append(f"- [{source}] {chunk['content']}")
 
+        else:
+            results.append("【企业内部知识库】未找到相关内容")
     if web_result and not web_result.startswith("搜索失败"):
         results.append("【互联网搜索结果】")
         results.append(web_result[:2000])

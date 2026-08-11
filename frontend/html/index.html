@@ -8,7 +8,7 @@
 <link href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5.3.0/900.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.16/400.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.16/600.css" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=9">
+<link rel="stylesheet" href="css/app.css?v=10">
 </head>
 <body>
 
@@ -164,16 +164,12 @@
             <div class="bar"><i id="kbBarFill"></i></div>
             <span id="kbBarText">上传中…</span>
           </div>
-        </div>
-        <div class="kb-result card" id="kbResult" hidden>
-          <div class="card-head row">
-            <h2>入库结果</h2>
-            <span class="tag tag-ok">indexed</span>
-          </div>
-          <dl class="kb-stats" id="kbStats"></dl>
-          <div class="kb-preview">
-            <h3>内容预览</h3>
-            <pre id="kbPreview"></pre>
+          <div class="kb-result" id="kbResult" hidden>
+            <dl class="kb-stats" id="kbStats"></dl>
+            <div class="kb-preview">
+              <h3>内容预览</h3>
+              <pre id="kbPreview"></pre>
+            </div>
           </div>
         </div>
         <div class="kb-docs card">
@@ -199,10 +195,15 @@
           </div>
           <form id="agentForm" class="agent-form">
             <label class="f-field"><span>名称 *</span><input name="name" required maxlength="50" placeholder="例如：行业分析员"></label>
-            <label class="f-field"><span>模型 *</span><input name="model" required value="deepseek-chat" placeholder="deepseek-chat"></label>
+            <label class="f-field"><span>模型 *</span><input name="model" required value="deepseek-v4-flash" placeholder="deepseek-v4-flash / deepseek-v4-pro"></label>
             <label class="f-field"><span>描述</span><input name="description" placeholder="一句话说明职责"></label>
             <label class="f-field"><span>系统提示词</span><textarea name="system_prompt" rows="4" placeholder="（可选）该 Agent 的行为准则"></textarea></label>
-            <label class="f-field"><span>工具（逗号分隔）</span><input name="tools" placeholder="web_search, vector_search"></label>
+            <div class="f-field"><span>工具（至少勾选一个，全不勾 = 双查）</span>
+              <div class="tool-checks">
+                <label class="f-check"><input type="checkbox" name="tool_web" checked><span>联网搜索</span></label>
+                <label class="f-check"><input type="checkbox" name="tool_kb" checked><span>知识库检索</span></label>
+              </div>
+            </div>
             <button class="btn-send" type="submit">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
               <span>铸造</span>
@@ -229,7 +230,7 @@
 <div class="toast-wrap" id="toastWrap"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
-<script src="js/api.js?v=9"></script>
-<script src="js/app.js?v=9"></script>
+<script src="js/api.js?v=11"></script>
+<script src="js/app.js?v=11"></script>
 </body>
 </html>

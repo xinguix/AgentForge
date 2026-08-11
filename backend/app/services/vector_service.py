@@ -108,18 +108,23 @@ class VectorService:
 
         # 2.执行pgvector 的余弦相似度搜索
         # 使用<->操作符（余弦距离）
-        stmt = select(DocumentChunk).where(
+        stmt = select(
+            DocumentChunk,
+            DocumentChunk.embedding.cosine_distance(query_embeddings).label("distance")
+        ).where(
             DocumentChunk.user_id == user_id,
-        ).order_by(
-            DocumentChunk.embedding.cosine_distance(query_embeddings)
+        ).order_by("distance"
         ).limit(top_k)
 
         result = await db.execute(stmt)
-        chunks = result.scalars().all()
-        return [{"content" : chunk.content,
-                 "source_file" : chunk.source_file,
-                 "page_number" : (chunk.chunk_metadata or {}).get("page_number")}
-                for chunk in chunks]
+        rows = result.all()
+        return [{"content" : row.DocumentChunk.content,
+                 "source_file" : row.DocumentChunk.source_file,
+                 "page_number" : (row.DocumentChunk.chunk_metadata or {}).get("page_number"),
+                 "score": round(1 - row.distance, 4) #保留4位小数
+                 }
+                for row in rows
+                ]
 
     @staticmethod
     async def list_documents(db: AsyncSession, user_id: str = settings.default_user_id) -> List[dict]:

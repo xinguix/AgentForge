@@ -1,13 +1,11 @@
 from langchain_core.messages import HumanMessage, SystemMessage
 from .llm import get_llm, TokenUsageHandler
-from .state import AgentState
+from .state import AgentState, agent_model
 from ..schemas.plan import PlanStep
 from ..core.database import AsyncSessionLocal
 from ..services.trace_service import TraceService
 import time
 import json
-
-llm = get_llm()
 
 REVIEWER_PROMPT = """
 你是一位严格的质量审核专家。你的任务是评估“研究成果”是否足以支撑回答用户的问题。
@@ -134,6 +132,7 @@ async def review_node(state: AgentState) -> dict:
         )
 
         usage_handler = TokenUsageHandler()
+        llm = get_llm(agent_model(state))
         response = await llm.ainvoke([HumanMessage(content=prompt)], config={"callbacks": [usage_handler]})
         decision = response.content.strip().lower()
 

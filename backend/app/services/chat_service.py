@@ -58,7 +58,18 @@ class ChatService:
         SSE流式走图： thinking(节点)->token(writer)->done(task_id, answer)
         """
         try:
-            llm = get_llm()
+            # 2.Agent注入：传入agent_id就查库拿配置
+            agent_config = None
+            if request.agent_id:
+                agent = (await db.execute(
+                    select(Agent).where(Agent.id == request.agent_id, Agent.user_id == "default_user")
+                )).scalar_one_or_none()
+                if not agent:
+                    raise ValueError(f"Agent 不存在：{request.agent_id}")
+                agent_config = {"id": agent.id, "name": agent.name, "system_prompt": agent.system_prompt,
+                                "model": agent.model, "tools": agent.tools or []}
+
+            llm = get_llm(agent_config["model"] if agent_config else None)
             graph = await get_graph()
             model_name = (
                     getattr(llm, "model_name", None) or
@@ -67,15 +78,6 @@ class ChatService:
             )
             #json.dumps:将字典转为JSON, ensure_ascii=False不转义非ASCII字符（支持中文）
 
-            #2.Agent注入：传入agent_id就查库拿配置
-            agent_config = None
-            if request.agent_id:
-                agent = (await db.execute(
-                    select(Agent).where(Agent.id == request.agent_id, Agent.user_id == "default_user")
-                )).scalar_one_or_none()
-                if not agent:
-                    raise ValueError(f"Agent 不存在：{request.agent_id}")
-                agent_config = {"id": agent.id, "name": agent.name, "system_prompt": agent.system_prompt, "model": agent.model}
 
            #1.先建任务记录：拿到task_id ,节点内部会自动用state.task_id写trace
             new_task = Task(

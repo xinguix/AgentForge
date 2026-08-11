@@ -2,18 +2,12 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from .llm import get_llm, TokenUsageHandler
-from .state import AgentState
+from .state import AgentState, agent_model
 from ..schemas.plan import Plan, PlanStep
 from ..core.database import AsyncSessionLocal
 from ..services.trace_service import TraceService
 import time
 
-#获取LLM（复用单例）
-llm = get_llm()
-
-#1.创建结构化输出链
-#with_structured_output 会强制LLM返回Plan类型的Json
-structured_llm = llm.with_structured_output(Plan, method="function_calling")
 
 #2.设计提示词
 PLANNER_PROMPT = """
@@ -64,6 +58,7 @@ async def planner_node(state: AgentState) -> dict:
             ])
 
             usage_handler = TokenUsageHandler()
+            structured_llm = get_llm(agent_model(state)).with_structured_output(Plan, method="function_calling")
             chain =prompt | structured_llm
             plan = await chain.ainvoke({"question": user_query}, config={"callbacks": [usage_handler]})
 

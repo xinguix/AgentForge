@@ -1,14 +1,12 @@
 from langchain_core.messages import SystemMessage, HumanMessage
 from .llm import get_llm,TokenUsageHandler
-from .state import AgentState
+from .state import AgentState, agent_model
 from ..core.database import AsyncSessionLocal
 from ..models import Agent
 from ..services.trace_service import TraceService
 import time
 import json
 from datetime import datetime
-
-llm = get_llm()
 
 WRITER_PROMPT = """
 你是一位资深技术报告撰写专家。你的任务是根据“研究成果”，生成一份面向企业高管的、结构清晰地专业报告。
@@ -39,6 +37,7 @@ async def writer_node(state: AgentState, agent_config=None) -> dict:
     """
     start_time = time.time()
     task_id = state.get("task_id", "unknown")
+    llm = get_llm(agent_model(state))
 
     # 1.提取用户问题
     messages = state.get("messages", [])

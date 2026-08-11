@@ -23,8 +23,7 @@ class AgentService:
             description=agent_data.description,
             model=agent_data.model,
             system_prompt=agent_data.system_prompt,
-            tools=agent_data.tools or [],
-            knowledge_bindings=agent_data.knowledge_bindings or []
+            tools=agent_data.tools or []
         )
 
         #2.加入会话并提交

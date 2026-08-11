@@ -731,13 +731,15 @@ function init() {
   $("#agentForm").addEventListener("submit", async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const tools = [];
+    if (fd.get("tool_web") === "on") tools.push("web_search");
+    if (fd.get("tool_kb") === "on") tools.push("knowledge_base");
     const body = {
       name: fd.get("name").trim(),
       model: fd.get("model").trim(),
       description: fd.get("description").trim() || null,
       system_prompt: fd.get("system_prompt").trim() || null,
-      tools: fd.get("tools").trim() ? fd.get("tools").split(/[,，]/).map(s => s.trim()).filter(Boolean) : [],
-      knowledge_bindings: [],
+      tools,
     };
     try {
       await API.createAgent(body);

@@ -35,5 +35,9 @@ class AgentState(TypedDict):
     #最终答案（Writer节点写入，供前端展示）
     final_answer: Optional[str]
 
-    #Agent配置（对话选中Agent时注入，供各节点读取）
     agent_config: Optional[Dict[str, Any]]
+
+def agent_model(state: AgentState) -> Optional[str]:
+    #读取会话绑定的Agent配置（对话选中Agent时注入，供各节点读取），未绑定agent时返回None(走全局默认)
+    agent_config = state.get("agent_config") or {}
+    return agent_config.get("model")

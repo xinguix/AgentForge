@@ -44,13 +44,6 @@ class Agent(Base):
         comment="工具列表，存JSON"
     )
 
-    knowledge_bindings: Mapped[dict] = mapped_column(
-        JSON,
-        nullable=True,
-        default=dict,
-        comment="知识库绑定，存JSON"
-    )
-
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
         nullable=False,
