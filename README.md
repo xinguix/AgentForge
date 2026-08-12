@@ -10,6 +10,7 @@
 - **可观测**：每个节点记录耗时 / token 消耗 / 输入输出，前端以时间线呈现完整执行轨迹
 - **流式对话**：SSE 流式输出，支持中断停止（省 token）
 - **知识库**：PDF / Markdown / TXT / DOCX 上传，自动解析、分块、向量化入库
+- **质量可量化**：20 道端到端评估题回归，从 50% 迭代到 90% 正确率（7 份评估报告留痕）
 
 ## 技术栈
 
@@ -36,7 +37,7 @@ flowchart TB
         Service --> Graph[LangGraph 编排引擎<br/>Planner → Research → Reviewer → Writer]
         Graph --> LLM[DeepSeek 大模型 API]
         Graph --> Tavily[Tavily 联网搜索]
-        Graph --> Vector[pgvector 向量检索<br/>bge-small-zh 512 维]
+        Graph --> Vector[pgvector 向量检索<br/>bge-small-zh 512 维 · 阈值 0.50]
     end
 
     subgraph Data[数据层]
@@ -94,7 +95,7 @@ flowchart TB
 |----|------|
 | `DEEPSEEK_API_KEY` | DeepSeek API 密钥（必填） |
 | `DEEPSEEK_BASE_URL` | DeepSeek 接口地址，默认 `https://api.deepseek.com/v1` |
-| `DEFAULT_MODEL` | 默认模型，默认 `deepseek-chat` |
+| `DEFAULT_MODEL` | 默认模型（代码默认 `deepseek-chat`，实际运行由 `.env` 覆盖为 `deepseek-v4-flash`） |
 | `TAVILY_API_KEY` | Tavily 搜索密钥（必填） |
 | `DATABASE_URL` | PostgreSQL 连接串（compose 已配好） |
 | `REDIS_URL` | Redis 连接串（compose 已配好） |
@@ -105,9 +106,9 @@ flowchart TB
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/health` | 健康检查 |
+| GET | `/api/health` | 健康检查（nginx 映射到后端 `/health`） |
 | POST | `/api/v1/chat/` | 对话（走完整 LangGraph 工作流） |
-| POST | `/api/v1/chat/stream` | 对话（SSE 流式，直连 LLM） |
+| POST | `/api/v1/chat/stream` | 对话（SSE 流式，走完整 LangGraph 图，`stream_mode=["messages","updates"]` 双流输出节点状态与 token） |
 | POST | `/api/v1/tasks/plan` | 创建任务并执行（Planner 自动拆解，同步返回） |
 | GET | `/api/v1/tasks/` | 任务列表（分页） |
 | GET | `/api/v1/tasks/{id}` | 任务详情（含完整 Plan） |
@@ -124,7 +125,9 @@ flowchart TB
 
 ## 知识库（RAG）
 
-上传文档后自动执行：解析纯文本 → 按 500 字符分块 → bge-small-zh-v1.5 本地向量化（512 维）→ 写入 pgvector。检索时内部知识库与 Tavily 联网搜索**双通道并行**，内部资料优先作为回答依据，联网结果仅作补充。
+上传文档后自动执行：解析纯文本 → 分块 → bge-small-zh-v1.5 本地向量化（512 维）→ 写入 pgvector。分块策略与文档格式强相关：统一按 500 字符切分（overlap 50），Markdown 优先按标题层级（`\n#` / `\n##` / `\n###`）切块并自动提取章节标题，PDF 按页切分（块元数据记录页码）。
+
+检索时内部知识库与 Tavily 联网搜索**双通道并行**（`asyncio.gather`），内部资料优先作为回答依据，联网结果仅作补充。知识库召回后按相似度阈值过滤——`vector_similarity_threshold = 0.50` 不是拍脑袋定的，而是通过 6 组标定查询实测：相关块相似度区间 0.555~0.779、无关块 ≤0.447，取 0.50 居中留余量（见 `backend/app/scripts/calibrate.py`）。引用展示做溯源去重：块首行若与提取的标题重复则自动剔除，保证「来源 · 章节」展示不重复。
 
 ## 自动化评估
 
@@ -138,6 +141,16 @@ python tests/evaluate.py      # 需后端已在 localhost:8000 运行
 
 **最新结果：90% 正确率（18/20）**，平均耗时约 35s/题，详见 `tests/evaluation_report_20260807_150233.json`。
 
+## 性能压测
+
+`backend/app/scripts/perf_health.py` 提供开箱即用的健康接口压测（10 并发 × 20 请求 = 200 次调用，输出成功率 / p50 / p95 / max / 吞吐 req/s）：
+
+```bash
+docker compose exec backend python app/scripts/perf_health.py   # 需后端已启动
+```
+
+每次实测结果建议留存（`> perf_health_$(date +%Y%m%d).log`），作为性能基线的可追溯记录。
+
 ## 项目结构
 
 ```
@@ -150,6 +163,8 @@ AgentForge/
 |  |   |--schemas/           # Pydantic 请求/响应
 |  |   |--services/          # 业务逻辑（任务、轨迹、对话、向量、文档解析）
 |  |   |--tools/             # Tavily 搜索封装
+|  |   |--scripts/           # 标定/压测/调试脚本（calibrate、perf_health 等）
+|  |   |--tests/             # pytest 集成测试（独立 schema 隔离，4 用例）
 |  |--Dockerfile
 |--frontend/
 |  |--html/                  # 前端（index.html + css/ + js/，纯静态）
@@ -167,4 +182,5 @@ AgentForge/
 - [x] Multi-Agent Workflow（Planner → Research → Reviewer → Writer）
 - [x] Agentic RAG（pgvector + BGE Embedding，内部资料优先）
 - [x] Trace 可视化（节点时间线 + token/耗时统计）
+- [ ] Rerank（引入 BGE Reranker 对召回结果二次精排，提升 Top-K 命中率）
 - [ ] Tool Registry（工具注册与调用）
