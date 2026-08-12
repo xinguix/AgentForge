@@ -155,11 +155,18 @@ async def hybrid_search(query: str, db: AsyncSession, user_id: str=settings.defa
             for chunk in hits:
                 source = chunk.get("source_file")
                 page_no = chunk.get("page_number")
-                if page_no:
-                    results.append(f"- [{source} 第{page_no}页] {chunk['content']}")
-                else:
-                    results.append(f"- [{source}] {chunk['content']}")
+                heading = chunk.get("heading")
+                content = chunk.get("content")
 
+                first_line = content.split("\n", 1)[0]
+                if heading and first_line.lstrip("# ").strip() == heading:
+                    content = content.split("\n", 1)[1].strip() if "\n" in content else ""
+                source_part = source or "未知文件"
+                if page_no:
+                    source_part += f" 第{page_no}页"
+                if heading:
+                    source_part += f" · {heading}"
+                results.append(f"- [{source_part}] {content}")
         else:
             results.append("【企业内部知识库】未找到相关内容")
     if web_result and not web_result.startswith("搜索失败"):

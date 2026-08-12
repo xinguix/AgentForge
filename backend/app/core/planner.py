@@ -9,7 +9,7 @@ from ..services.trace_service import TraceService
 import time
 
 
-#2.设计提示词
+#提示词：把用户问题拆成研究步骤
 PLANNER_PROMPT = """
 你是一位资深项目规划专家。你的任务是将用户的复杂问题拆解为可执行的任务步骤。
 
@@ -44,7 +44,7 @@ async def planner_node(state: AgentState) -> dict:
 
     try:
         if not user_query:
-            #防御性编程：如果没有用户消息，抛出异常或返回默认计划
+            #防御性编程：没有用户消息时给空计划，避免空输入调LLM
             plan = Plan(steps=[], rationale="No user query provided")
 
         else:
@@ -89,7 +89,7 @@ async def planner_node(state: AgentState) -> dict:
                 status = "success"
 
             )
-    #3.返回更新（只更新plan 和重置当前步骤索引）
+        #返回：新计划 + 步骤索引从头开始
         return{
             "plan": plan,
             "current_step_index": 0  #从头开始执行

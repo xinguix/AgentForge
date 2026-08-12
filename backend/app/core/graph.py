@@ -36,12 +36,12 @@ async def get_postgres_checkpointer():
 #1.节点1：Agent调用
 async def agent_node(state: AgentState) -> dict:
     """
-    核心Agnet节点：接受当前messages,调用LLM,返回新的AIMessage
+    核心Agent节点：接收当前messages，调用LLM，返回新的AIMessage
     返回值会通过reducer(operator.add)自动追加到state['messages']末尾
     """
     raw_messages = state.get("messages",[])
     logger.info(f"DEBUG: raw_messages = {raw_messages}")
-    #1.从状态中取出所有历史消息
+    #取出所有历史消息（兼容消息嵌套）
     flat_messages = []
     for m in raw_messages:
        if isinstance(m, list):
@@ -67,9 +67,7 @@ async def agent_node(state: AgentState) -> dict:
 #节点二：路由决策
 def should_continue(state: AgentState) -> Literal["research", "reviewer", "writer", END]:
     """
-    条件边：决定下一步去哪里
-    条件路由：如果还有Research步骤未执行，继续走research 节点;
-    否则结束。
+    条件边：还有步骤就按类型路由到research/reviewer，全部执行完进writer
     """
     plan = state.get("plan")
     if not plan:
@@ -95,19 +93,18 @@ def should_continue(state: AgentState) -> Literal["research", "reviewer", "write
 
 def route_after_reviewer(state: AgentState) -> Literal["research", "writer"]:
     """
-    Reviewer: 执行后的条件边：通过则进入writer(生成报告)，不通过则回到research 重试
+    Reviewer后的条件边：pass→回research推进下一步；fail/retry且未超限→重试；超限→writer
     """
     status = state.get("review_status", "pass")
     retry_count = state.get("retry_count", 0)
 
     if status == "pass":
-        #需要重试，回到research节点
-        #注意：current_step_index不变，所以会执行同一个步骤
+        #审查通过：回research节点跳过reviewer步骤（research节点会把索引+1推进）
         return "research"
     elif retry_count < MAX_RETRIES:
         return "research"
     else:
-        #通过，或者重试次数用尽，进入writer
+        #重试次数用尽，放弃重试，进入writer
         return "writer"
 
 #构建图
@@ -115,11 +112,11 @@ def build_agent_graph(checkpointer):
     #1.创建状态图（指定状态类型）
     workflow = StateGraph(AgentState)
     #2.添加节点
-    #workflow.add_node("agent",agent_node)#"agent"是这个节点名称
     workflow.add_node("planner", planner_node)
     workflow.add_node("research", research_node)
     workflow.add_node("reviewer", review_node)
     workflow.add_node("writer", writer_node)
+    #注意：agent节点已废弃（曾被注释掉add_node），如需通用对话节点请重新启用
 
     workflow.add_edge(START, "planner")
     workflow.add_edge("planner", "research")
@@ -149,18 +146,7 @@ def build_agent_graph(checkpointer):
 
     workflow.add_edge("writer", END)
 
-    #3.添加边
-    """
-    workflow.add_edge(START, "agent")  #从开始->agent
-    workflow.add_conditional_edges(
-        "agent",    #从agent节点出发
-        should_continue,   #路由函数
-        {
-            END: END   #如果返回END,就结束
-        }
-    )"""
-
-    #4.编译（编译时传入checkpointer）
+    #3.编译（编译时传入checkpointer）
     graph = workflow.compile(checkpointer=checkpointer)
     return graph
 

@@ -64,7 +64,7 @@ class TaskService:
                 "messages_count": len(messages),
             }
             await redis_client.setex(
-            #setex: Redis命令，意为SET with EXpiration(设置值并同时指定过期时间)
+                #setex：设置值并同时指定过期时间
                 f"task:{new_task.id}:state",
                 3600, #一小时过期
                 json.dumps(state_snapshot)#将字典转化为JSON字符串在存入redis(redis只能存文本后二进制)
@@ -83,7 +83,6 @@ class TaskService:
 
             #提取结果
             plan_obj = final_state.get("plan")
-        #安全的plan数据处理块
             final_answer = final_state.get("final_answer", "")
             intermediate = final_state.get("intermediate_steps", [])
 
@@ -109,7 +108,6 @@ class TaskService:
             await db.refresh(new_task)
             raise
 
-        #无论成功与否都要跑finally
         finally:
             #7.清理Redis缓存（任务结束）
             try:
@@ -127,7 +125,6 @@ class TaskService:
             select(Task).where(Task.id == task_id, Task.user_id == user_id)
         )
         return result.scalar_one_or_none()
-        #返回任务ID和用户ID查询单个任务，如果不存在就返回None
 
     @staticmethod
     async def list_tasks(db: AsyncSession, skip: int=0, limit: int = 100, user_id: str="default_user"):
@@ -143,7 +140,7 @@ class TaskService:
 
     @staticmethod
     async def resume_task(db: AsyncSession, task_id: str, user_id: str="default_user") -> Task:
-        """从CHeckpoint恢复任务（断点续跑）"""
+        """从Checkpoint恢复任务（断点续跑）"""
         #检查任务是否存在并且状态为FAILED
         task = await TaskService.get_task_by_id(db, task_id, user_id)
         if not task:

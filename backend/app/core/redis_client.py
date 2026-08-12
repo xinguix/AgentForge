@@ -2,7 +2,6 @@ import redis.asyncio as redis
 from .config import settings
 
 _redis_client = None
-#client:客户
 
 async def get_redis():
     """获取Redis客户端单例（懒加载）"""

@@ -27,10 +27,7 @@ REVIEWER_PROMPT = """
 
 
 async def review_node(state: AgentState) -> dict:
-    """
-    :param state:检查研究质量，决定下一步
-    :return: review_status 和可能的重试索引。
-    """
+    """Reviewer节点：检查研究质量，决定pass/fail/retry"""
     start_time = time.time()
     task_id = state.get("task_id", "unknown")
 
@@ -136,7 +133,7 @@ async def review_node(state: AgentState) -> dict:
         response = await llm.ainvoke([HumanMessage(content=prompt)], config={"callbacks": [usage_handler]})
         decision = response.content.strip().lower()
 
-        # 6.解决决策（容错处理）
+        # 6.解析LLM判定（容错处理）
         if "pass" in decision:
             review_status = "pass"
         elif "retry" in decision:

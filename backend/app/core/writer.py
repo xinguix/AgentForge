@@ -32,9 +32,7 @@ WRITER_PROMPT = """
 
 
 async def writer_node(state: AgentState, agent_config=None) -> dict:
-    """
-    :param state: 将研究结果整合成最终报告。
-    """
+    """Writer节点：把研究素材整合成最终报告"""
     start_time = time.time()
     task_id = state.get("task_id", "unknown")
     llm = get_llm(agent_model(state))

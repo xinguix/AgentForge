@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     default_model: str = "deepseek-chat"
     default_user_id: str = "default_user"
-    #标定实测，相关块0.555-0779，无关块《=0.447，取0.50居中留余量
+    #标定实测：相关块0.555~0.779，无关块≤0.447，取0.50居中留余量
     vector_similarity_threshold: float = 0.50
 
     class Config:

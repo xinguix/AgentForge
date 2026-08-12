@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy.engine import row
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete, func
@@ -26,7 +28,7 @@ def get_embedding_model():
 def get_text_splitter():
     """获取文本分块器"""
     return RecursiveCharacterTextSplitter(
-        chunk_size=500,  #每块最多500字符（约150个token）
+        chunk_size=500,  #每块最多500字符
         chunk_overlap=50,  #重叠50字符，保证上下文连贯
         separators=[
             "\n#", "\n##", "\n###", #优先识别markdown的标题
@@ -63,17 +65,19 @@ class VectorService:
             if not chunks:
                 continue
 
-            #3.批量生成向量（批量编码，速度快）
-            # 注意：bge模型输入建议加上“query：” 或 "passage:" 前缀，但索引是用默认即可
+            #3.批量生成向量（一次性算完所有段落，比逐条快）
+            #bge建议检索时给query加"query："前缀，但索引阶段用默认即可
             embeddings = model.encode(chunks, convert_to_numpy=True)
-            #chunks:这是一个列表，比如【段落1， 段落2】。encode会一次性把这三句话全部算完
-            #convert_to_numpy=True 告诉函数返回numpy数组，而不是pytorch张量
+            #convert_to_numpy=True：返回numpy数组（而非PyTorch张量），后面好转成list
 
-            #4.构造数据库对象并批量拆入
+            #4.构造数据库对象并批量插入
             for chunk_text, embedding_vector in zip(chunks, embeddings):
-            #enumeratr:给配对加上序号i，从0开始，知道这是第几个分块
-            #zip(chunks, embeddings):把【“段落1”，“段落2”】和[[0.1,0.2],[0.3,0.4]]按位置配对打包
-                chunk_metadata = {"page_number": page_no, "chunk_index": chunk_index}
+                #zip：把文本和向量按位置配对（第1段文本↔第1个向量）
+                #提取markdown标题：块内可能有多个标题，取最后一个（粒度最细的小节）
+                heading = None
+                for _m in re.finditer(r"^#{1,6}\s+(.+)$", chunk_text, re.MULTILINE):
+                    heading = _m.group(1).strip()
+                chunk_metadata = {"page_number": page_no, "chunk_index": chunk_index, "heading": heading}
                 if metadata:
                     chunk_metadata.update(metadata)
                 chunk_objs.append(DocumentChunk(
@@ -88,9 +92,8 @@ class VectorService:
         if not chunk_objs:
             return 0
         db.add_all(chunk_objs)
-        #add_all：把这些对象打包成一条SQL语句一次性发给PostgreSQL,数据库一次性就能全插进去，速度极快
+        #add_all批量注册对象，commit时一次性写库（比逐条插入快）
         await db.commit()
-        #将刚才add_all暂存在数据库连接缓存里的数据正式写入硬盘
 
         return len(chunk_objs)
 
@@ -121,6 +124,7 @@ class VectorService:
         return [{"content" : row.DocumentChunk.content,
                  "source_file" : row.DocumentChunk.source_file,
                  "page_number" : (row.DocumentChunk.chunk_metadata or {}).get("page_number"),
+                 "heading" : (row.DocumentChunk.chunk_metadata or {}).get("heading"),
                  "score": round(1 - row.distance, 4) #保留4位小数
                  }
                 for row in rows

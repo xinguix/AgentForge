@@ -16,14 +16,13 @@ async def web_search(query: str, max_results: int = 3) -> str:
     异步执行web搜索（封装异步调用）
     Args:
         query:搜索关键词
-        max_results:最大结果数（DuckDuckGo 默认返回摘要，我们用提示词限制）
+        max_results:最大结果数（工具单次返回条数）
     return:
         搜索结果的文本摘要
     """
     tool = get_search_tool()
 
-    #DuckDuckGo的 arun方法原生支持异步
-    #但为了避免阻塞事件循环，我们直接用await
+    #Tavily工具原生支持异步，直接await不阻塞事件循环
     try:
         results = await tool.ainvoke(query)
         if not results:

@@ -5,8 +5,8 @@ from typing import List, Optional
 import pypdf
 import markdown
 from docx import Document
-from bs4 import BeautifulSoup  #BeautifuSoup: 专门用于解析HTML或XML文档
-import re  #提供了一套正则表达式引擎，用于按照特定模式来匹配、查找、替换或分割文本字符串
+from bs4 import BeautifulSoup  #解析HTML，把md转出的标签去掉
+import re  #正则表达式：处理空白行等文本清洗
 
 from ..core.config import settings
 
@@ -35,9 +35,8 @@ class DocumentParser:
         content = await upload_file.read()
 
         with open(file_path, "wb") as f:
-        # 以二进制写入模式（“wb”）打开file_path,使用with语句确保文件写入后自动关闭
+            #以二进制写模式打开，with保证用完自动关闭
             f.write(content)
-            #将读取到的二进制内容写入磁盘文件
 
         return str(file_path)
 
@@ -47,18 +46,17 @@ class DocumentParser:
         pages = []
         try:
             with open(file_path, "rb") as f:
-            #with语句：上下文管理器，用来打开文件。好处：无论是否发生异常，文件都会自动关闭，避免资源泄露
-            #open(file_path, "rb"): 以二进制读模式打开文件
+                #以二进制读模式打开，with保证自动关闭
                 reader = pypdf.PdfReader(f)
                 for page_no, page in enumerate(reader.pages, 1):
                     page_text = page.extract_text()
                     if page_text:
+                        #按(页码, 文本)存进列表，方便后续按页分块
                         pages.append((page_no, page_text.strip()))
-                        #将当前页文本追加到text变量末尾，并加一个换行符
         except Exception as e:
             raise ValueError(f"PDF 解析失败：{str(e)}")
 
-        return pages  #.strip:去掉首尾的空白字符
+        return pages  #[(页码, 纯文本)]列表
 
     @staticmethod
     async def extract_text_form_markdown(file_path: str) -> str:
@@ -68,12 +66,16 @@ class DocumentParser:
         #转化成HTML，再提取纯文本,例如(# 你好)-> (<h1>你好</h1>)
         html = markdown.markdown(md_content)
         soup = BeautifulSoup(html, "html.parser")
-        #用BeautifulSoup解析刚才生成的HTML字符串，构建成衣蛾可以方便搜索和遍历的树形结构对象
+        #用BeautifulSoup把HTML解析成树形结构，方便提取纯文本
+
+        #关键：h1-h6还原成"#文本行"，否则get_text会把#剥掉，分块器的"\n"分隔符就永远匹配不到，md就不能按标题切
+        for tag in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"]):
+            tag.replace_with(f"{'#' * int(tag.name[1])} {tag.get_text()}")
         text = soup.get_text()
         #get_text()方法会将HTML里所有标签去掉，只留下纯文字内容
         #清理多余行
         text = re.sub(r'\n\s*\n', '\n\n', text)
-        #会将\n\s*\n 格式转化为 \n\n的格式  （\s*:中间的空行），作用就是去掉中间的空行
+        #多个空行压缩成一个，避免分块时切出空块
         return text.strip()
 
     @staticmethod

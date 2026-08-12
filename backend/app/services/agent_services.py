@@ -10,7 +10,7 @@ from ..schemas.agent import AgentCreate, AgentUpdate
 class AgentService:
     @staticmethod
     async def create_agent(
-            db: AsyncSession,  #数据库对话
+            db: AsyncSession,  #数据库会话
             agent_data: AgentCreate,
             user_id: str = "default_user"
     ) -> Agent:
@@ -34,14 +34,14 @@ class AgentService:
             return new_agent   #返回结果
         except IntegrityError as e:  #捕获数据库完整性错误（名称重复、外键不存在）
             await db.rollback()   #事务回滚，撤销所有错误
-            #这里可以抛出自定义异常
+            #转成业务异常，前端直接展示
             print(f"数据库唯一约束冲突：{e}")
             raise ValueError("Agent 名称或字段重复")
 
     @staticmethod
     async def get_agent(
             db: AsyncSession,
-            skip: int=0,   #分页：跳过前0条（偏移量）
+            skip: int=0,   #分页偏移：跳过前N条
             limit: int=100,  #分页：最多取100条
             user_id: str="default_user"
     ) -> List[Agent]:
@@ -92,5 +92,5 @@ class AgentService:
             return True #正式提交事务，提交成功说明删掉了
         except Exception as e:
             await db.rollback()
-            print("删除失败：{e}")
+            print(f"删除失败：{e}")
             return False

@@ -76,19 +76,19 @@ class ChatService:
                     getattr(llm, "model", None) or
                     settings.default_model
             )
-            #json.dumps:将字典转为JSON, ensure_ascii=False不转义非ASCII字符（支持中文）
 
-
-           #1.先建任务记录：拿到task_id ,节点内部会自动用state.task_id写trace
+            #1.先建任务记录：拿到task_id，节点内部用state.task_id写trace
             new_task = Task(
                 id=str(uuid.uuid4()),
                 user_id="default_user",
                 status=TaskStatus.RUNNING,
                 input=request.message,
+                agent_id=request.agent_id
             )
             db.add(new_task)
             await db.commit()
             await db.refresh(new_task)
+            #SSE每条数据是JSON；ensure_ascii=False让中文原样输出
             yield f"data:{json.dumps({'event': 'start', 'model': model_name, 'task_id': new_task.id}, ensure_ascii=False)}\n\n"
 
             #2.构造初始状态（关键：task_id注入）
@@ -104,8 +104,7 @@ class ChatService:
             final_answer = ""   #updates里捕获的完整答案
             plan_data = None    #planner的plan，落库用
 
-            #关键：使用astream而不是ainvoke
-            # astream返回一个异步迭代器，每收到一个token就触发一次
+            #用astream而不是ainvoke：updates模式按节点产出，messages模式按token产出
             async for event in graph.astream(
                 initial_state,
                 stream_mode=["messages","updates"],
@@ -147,7 +146,7 @@ class ChatService:
             if plan_data is not None:
                 new_task.plan_data = plan_data.model_dump(mode="json") if hasattr(plan_data, "model_dump") else plan_data
             await db.commit()
-                #5.发送结束标记（前端检测到[DONE]就关闭连接）
+            #5.发送完成标记（event=done，前端据此收尾）
             yield f"data:{json.dumps({'event': 'done', 'task_id': new_task.id, 'answer': new_task.output}, ensure_ascii=False)}\n\n"
         except Exception as e:
             #失败也要落库+通知前端

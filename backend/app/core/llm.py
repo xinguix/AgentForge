@@ -27,6 +27,11 @@ class TokenUsageHandler(BaseCallbackHandler):
         self.total_tokens = 0
 
     def on_llm_end(self, response, **kwargs) ->None:
-        #** kwargs是Python函数定义中的可变关键字参数收集器，用于接收所有未命名的键值对，并以字典形式存储。
+        #**kwargs：回调框架传的额外参数，这里用不到
         usage = (response.llm_output or {}).get("token_usage") or {}
-        self.total_tokens += usage.get("total_tokens", 0)
+        total = usage.get("total_tokens")
+        if total is None:
+            # 流式调用（writer的astream）: llm_output为空，usage在最终消息的usage_metadata里
+            msg = response.generations[0][0].message if response.generations else None
+            total = (getattr(msg, "usage_metadata", None) or {}).get("total_tokens", 0)
+        self.total_tokens += total

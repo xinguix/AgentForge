@@ -51,8 +51,3 @@ async def chat_stream(request: ChatRequest, db: AsyncSession = Depends(get_db)) 
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"流式调用失败：{str(e)}")
-        """
-        return	正常结束函数	函数彻底销毁，不再保留任何状态	返回一个值，函数结束。
-        yield	暂停并挂起函数	函数保留当前所有变量状态（冻结），等待下次调用	返回一个值，但函数没有结束，下次 for 循环可以继续执行。
-        raise	主动抛出异常	函数立即中断，不执行后面的代码，直接往外“扔出一个错误”	不返回正常值，而是把错误层层往外抛，直到被 try...except 接住。
-        """

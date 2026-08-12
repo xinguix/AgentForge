@@ -41,7 +41,7 @@ class Task(Base):
 
     #存储plan的JSON数据（来自planner）
     plan_data: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
-    #当前执行到第几部（用于恢复进度）
+    #当前执行到第几步（断点恢复用）
     current_step_index: Mapped[int] = mapped_column(Integer, default=0)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)

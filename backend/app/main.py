@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    #启动前1.新建一个数据库
+    #启动时：创建pgvector扩展和全部表
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
     try:
         redis_client = await get_redis()
         await redis_client.ping()
-        #ping（） :是redis提供的一个心跳检测命令，想redis发送"PING",如果服务器正常或者就恢复"PONG"
+        #ping：Redis心跳检测，正常返回PONG
         logger.info("Redis 连接成功")
     except Exception as e:
         logger.error(f"Redis连接失败：{e}")

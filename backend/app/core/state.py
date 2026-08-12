@@ -13,7 +13,7 @@ class AgentState(TypedDict):
     messages: Annotated[List[BaseMessage], operator.add]
     #Annotated:类型的“附加便签纸”：Annotated[类型，额外元数据]，不改变原有的类型，只是给这个类型“贴上一张附加信息的标签”
 
-    #当前任务ID(第二周做多任务追踪时很有用
+    #当前任务ID（一次对话的追踪标识）
     task_id: Optional[str]
 
     #中间思考过程

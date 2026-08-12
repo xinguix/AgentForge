@@ -14,7 +14,7 @@ engine = create_async_engine(
 AsyncSessionLocal = async_sessionmaker(
     engine,
     class_=AsyncSession,
-    expire_on_commit=False  #提交后不过期对象，保持关联
+    expire_on_commit=False  #提交后对象属性仍可访问，不会因过期再查库
 )
 
 #3.定义Base(所有ORM模型的爹)
