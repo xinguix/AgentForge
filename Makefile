@@ -40,3 +40,15 @@ clean:
 
 shell:
 	docker compose exec backend sh
+
+# 性能压测：容器内跑健康接口压测（200 次调用）
+perf:
+	docker compose exec backend python app/scripts/perf_health.py
+
+# 进入 PostgreSQL 交互终端（库 agentforge）
+psql:
+	docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agentforge
+
+# 执行单条 SQL：make sql SQL="SELECT count(*) FROM users;"
+sql:
+	docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agentforge -c "$(SQL)"
