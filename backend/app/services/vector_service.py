@@ -30,6 +30,7 @@ def get_text_splitter():
     return RecursiveCharacterTextSplitter(
         chunk_size=500,  #每块最多500字符
         chunk_overlap=50,  #重叠50字符，保证上下文连贯
+        #分隔符
         separators=[
             "\n#", "\n##", "\n###", #优先识别markdown的标题
             "\n\n", "\n", "。", "!","?"," ",""

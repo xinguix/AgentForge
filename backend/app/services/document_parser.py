@@ -49,10 +49,12 @@ class DocumentParser:
                 #以二进制读模式打开，with保证自动关闭
                 reader = pypdf.PdfReader(f)
                 for page_no, page in enumerate(reader.pages, 1):
+                    #从0开始累加页码和每页的内容，内置函数，用于生成数据（页码和每一页的内容）
                     page_text = page.extract_text()
                     if page_text:
                         #按(页码, 文本)存进列表，方便后续按页分块
                         pages.append((page_no, page_text.strip()))
+                        #将每一次生成的结果累加到pages里面
         except Exception as e:
             raise ValueError(f"PDF 解析失败：{str(e)}")
 

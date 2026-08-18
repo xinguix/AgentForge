@@ -67,7 +67,7 @@ class TaskService:
                 #setex：设置值并同时指定过期时间
                 f"task:{new_task.id}:state",
                 3600, #一小时过期
-                json.dumps(state_snapshot)#将字典转化为JSON字符串在存入redis(redis只能存文本后二进制)
+                json .dumps(state_snapshot)#将字典转化为JSON字符串在存入redis(redis只能存文本后二进制)
             )
         except Exception as e:
             print(f"Redis 存储失败：{e}")
