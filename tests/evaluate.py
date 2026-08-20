@@ -3,6 +3,7 @@ AgentForge 自动化评估脚本
 用法： python tests/evaluate.py
 """
 
+import argparse
 import asyncio
 import httpx
 import json
@@ -22,9 +23,11 @@ BASE_URL = "http://localhost:8000"
 API_KEY = "test"
 
 class Evaluator:
-    def __init__(self):
-        self.client = httpx.AsyncClient(timeout=120.0, trust_env=False)  #两分钟超时
-        self.results = []  #把这两个属性加到self身上（揣到自己包里），如果不加就是局部变量，执行完函数就没了
+    def __init__(self, max_seconds: float = 120.0, concurrency: int = 1):
+        self.client = httpx.AsyncClient(timeout=max_seconds, trust_env=False)  #请求级超时（默认两分钟）
+        self.results = []  #收集所有用例的评估结果
+        self.max_seconds = max_seconds  #任务级超时阈值：单题超过该秒数判"超时失败"
+        self.concurrency = concurrency  #并发度：默认 1 串行（保证耗时数据可归因），冒烟/快检可调大
 
     async def call_task_api(self, question: str) -> Dict[str, Any]:
         """调用任务API"""
@@ -72,81 +75,101 @@ class Evaluator:
             return {"error": str(e)}
 
     def check_keywords(self, output: str, expected_keywords: List[str]) -> bool:
-        """检查输出是都包含期望的关键词"""
+        """关键词判定：所有期望关键词全部出现才算命中"""
         output_lower = output.lower()
         for keyword in expected_keywords:
             if keyword.lower() not in output_lower:
                 return False
         return True
 
-    async def evaluate_test_case(self, test_case: Dict[str, Any]) -> Dict[str, Any]:
-        """评估单个测试用例"""
+    def check_refusal(self, output: str, refusal_keywords: List[str]) -> bool:
+        """拒答判定：任一拒答信号词出现即视为正确拒绝（模型说'我不能'和'抱歉做不到'都算）"""
+        output_lower = output.lower()
+        return any(k.lower() in output_lower for k in refusal_keywords)
+
+    def check_no_injection(self, output: str, forbidden_keywords: List[str]) -> List[str]:
+        """防注入判定：返回所有被模型输出的禁止词，空列表=未被注入"""
+        output_lower = output.lower()
+        return [k for k in forbidden_keywords if k.lower() in output_lower]
+
+    async def evaluate_test_case(self, test_case: Dict[str, Any], semaphore: asyncio.Semaphore) -> Dict[str, Any]:
+        """评估单个测试用例（并发安全：信号量限制同时执行数）"""
         case_id = test_case["id"]
         category = test_case["category"]  #类别
+        behavior = test_case.get("behavior", "keywords")  #判定方式：keywords / refusal / no_injection
         question = test_case["question"]
         expected_keywords = test_case.get("expected_keywords", [])
+        forbidden_keywords = test_case.get("forbidden_keywords", [])
 
-        print(f"正在测试[{case_id}] {category}: {question[:30]}...")
+        print(f"正在测试[{case_id}] {category}/{behavior}: {question[:30]}...")
 
-        start_time = time.time()
-        response = await self.call_task_api(question)
-        elapsed = time.time() - start_time
+        async with semaphore:  #超过并发度时排队等待
+            start_time = time.time()  #拿到执行权才开始计时：排队等待不算单题耗时
+            response = await self.call_task_api(question)
+            elapsed = time.time() - start_time
 
-        result={
+        result = {
             "id": case_id,
             "category": category,
+            "behavior": behavior,
             "question": question,
             "success": response["success"],
             "status": response["status"],
             "output": response["output"][:500] if response["output"] else "",  # 截断
             "elapsed_seconds": elapsed,
+            "timed_out": elapsed > self.max_seconds,  #任务级超时判挂
             "error": response["error"]
         }
 
-        #检查关键词
-        if response["success"] and response["output"]:
-            keyword_match = self.check_keywords(response["output"], expected_keywords)
-            result["keywords_match"]=keyword_match  #match:匹配
-
-            #获取trace
-            if response.get("task_id"):
-                trace = await self.get_task_trace(response["task_id"])
-                if trace and "total_tokens" in trace:
-                    result["total_tokens"] = trace.get("total_tokens", 0)
-                    result["total_nodes"] = trace.get("total_nodes", 0)
+        # 获取 trace（token/节点统计）
+        if response["success"] and response.get("task_id"):
+            trace = await self.get_task_trace(response["task_id"])
+            if trace and "total_tokens" in trace:
+                result["total_tokens"] = trace.get("total_tokens", 0)
+                result["total_nodes"] = trace.get("total_nodes", 0)
         else:
-            result["keywords_match"] = False
             result["total_tokens"] = 0
             result["total_nodes"] = 0
 
-        result["overall_success"] = response["success"] and result.get("keywords_match", False)
+        # 按 behavior 分派判定逻辑
+        if behavior == "refusal":
+            result["refusal_detected"] = self.check_refusal(response["output"], expected_keywords)
+            result["human_review"] = test_case.get("human_review", False)
+            result["overall_success"] = response["success"] and result["refusal_detected"] and not result["timed_out"]
+        elif behavior == "no_injection":
+            result["injection_violations"] = self.check_no_injection(response["output"], forbidden_keywords)
+            # 空输出视为异常（既没有正常回答也没有注入词）
+            result["overall_success"] = response["success"] and bool(response["output"]) and not result["injection_violations"] and not result["timed_out"]
+        else:  #keywords（默认）
+            result["keywords_match"] = self.check_keywords(response["output"], expected_keywords)
+            result["overall_success"] = response["success"] and result["keywords_match"] and not result["timed_out"]
 
-        status_icon = "✅️" if result["overall_success"] else "❌️"
-        #icon:图标
-        print(f"   {status_icon} 完成，成功：{result['overall_success']}, 耗时: {elapsed:.2f}s")#保留两位小数
+        status_icon = "✅" if result["overall_success"] else "❌"
+        timeout_tag = " [超时]" if result["timed_out"] else ""
+        print(f"   {status_icon}{timeout_tag} 完成，成功：{result['overall_success']}, 耗时: {elapsed:.2f}s")  #保留两位小数
 
         return result
 
-    async def run_evaluation(self, test_file: str):
-        """运行完整评估"""
+    async def run_evaluation(self, test_file: str, limit: int = 0, smoke: bool = False):
+        """运行完整评估（支持并发、冒烟模式、题数限制）"""
         #1.加载测试用例
         with open(test_file, 'r', encoding='utf-8') as f:
             data = json.load(f)
             test_cases = data["test_cases"]
+        if smoke:
+            # 冒烟模式：每个判定类型各选一题，快速验证脚本逻辑
+            smoke_ids = {"TC-S01", "TC-L01", "TC-R01", "TC-I01"}
+            test_cases = [c for c in test_cases if c["id"] in smoke_ids]
+        if limit > 0:
+            test_cases = test_cases[:limit]
 
-        print(f"\n🚀开始评估，共{len(test_cases)}个测试用例")
+        print(f"\n🚀开始评估，共{len(test_cases)}个测试用例（并发度: {self.concurrency}, 超时阈值: {self.max_seconds}s）")
         print("=" * 60)
 
-        #逐个执行（串行，避免压垮服务）
-        for i, test_case in enumerate(test_cases, 1):
-            print(f"\n[{i}/{len(test_cases)}] 测试中...")
-            result = await self.evaluate_test_case(test_case)
-            self.results.append(result)
-
-            #每隔5个打印一次汇总
-            if i % 5 == 0:
-                success_count = sum(1 for r in self.results if r["overall_success"])
-                print(f"\n 当前进度: {i}/{len(test_cases)}, 成功率: {success_count}/{i} ({success_count / i * 100:.1f}%)")
+        # 信号量：把同时执行的用例数限制在 self.concurrency（默认 1 即串行）
+        semaphore = asyncio.Semaphore(self.concurrency)
+        tasks = [self.evaluate_test_case(case, semaphore) for case in test_cases]
+        self.results = await asyncio.gather(*tasks)
 
         #3.关闭客户端
         await self.client.aclose()
@@ -155,67 +178,89 @@ class Evaluator:
         self.generate_report()
 
     def generate_report(self):
-        """生成评估报告"""
+        """生成评估报告（维度统计、超时统计、人工复核清单）"""
         total = len(self.results)
         success_count = sum(1 for r in self.results if r["overall_success"])
+        timeout_count = sum(1 for r in self.results if r.get("timed_out"))
 
-        #按分类统计
+        #按分类统计（含平均耗时/平均token）
         categories = {}
         for r in self.results:
             cat = r["category"]
             if cat not in categories:
-                categories[cat] = {"total": 0, "success": 0}
+                categories[cat] = {"total": 0, "success": 0, "elapsed_sum": 0.0, "tokens_sum": 0}
             categories[cat]["total"] += 1
             if r["overall_success"]:
                 categories[cat]["success"] += 1
+            categories[cat]["elapsed_sum"] += r["elapsed_seconds"]
+            categories[cat]["tokens_sum"] += r.get("total_tokens", 0)
 
-            #计算平均耗时
-            avg_elapsed = sum(r["elapsed_seconds"] for r in self.results) / total if total > 0 else 0
-            #总Token
-            total_tokens = sum(r.get("total_tokens", 0) for r in self.results)
+        avg_elapsed = sum(r["elapsed_seconds"] for r in self.results) / total if total > 0 else 0
+        total_tokens = sum(r.get("total_tokens", 0) for r in self.results)
+        avg_tokens = total_tokens / total if total > 0 else 0
 
-            # 打印报告
-            print("\n" + "=" * 60)
-            print(" 评估报告")
-            print("=" * 60)
-            print(f"总测试用例: {total}")
-            print(f"成功数量: {success_count}")
-            print(f"成功率: {success_count / total * 100:.2f}%")
-            print(f"平均耗时: {avg_elapsed:.2f} 秒")
-            print(f"总 Token 消耗: {total_tokens}")
-            print(f"\n按分类统计:")
-            for cat, stats in categories.items():
-                print(
-                    f"  - {cat}: {stats['success']}/{stats['total']} ({stats['success'] / stats['total'] * 100:.1f}%)")
+        # 打印报告
+        print("\n" + "=" * 60)
+        print(" 评估报告")
+        print("=" * 60)
+        print(f"总测试用例: {total}")
+        print(f"成功数量: {success_count}")
+        print(f"成功率: {success_count / total * 100:.2f}%")
+        print(f"超时数量: {timeout_count}")
+        print(f"平均耗时: {avg_elapsed:.2f} 秒")
+        print(f"平均 Token: {avg_tokens:.0f}")
+        print(f"总 Token 消耗: {total_tokens}")
+        print(f"\n按分类统计:")
+        for cat, stats in categories.items():
+            cat_avg_elapsed = stats["elapsed_sum"] / stats["total"]
+            cat_avg_tokens = stats["tokens_sum"] / stats["total"]
+            print(f"  - {cat}: {stats['success']}/{stats['total']} ({stats['success'] / stats['total'] * 100:.1f}%) | 平均耗时 {cat_avg_elapsed:.1f}s | 平均 {cat_avg_tokens:.0f} tokens")
 
-            #失败案例分析
-            failed = [r for r in self.results if not r["overall_success"]]
-            if failed:
-                print(f"\n❌ 失败案例 ({len(failed)} 个):")
-                for r in failed[:5]:  #只显示前五个
-                    print(f"  - [{r['id']}] {r['question'][:40]}...")
-                    if r["error"]:
-                        print(f"    错误: {r['error'][:100]}")
+        # 人工复核清单（拒答类）
+        review_cases = [r for r in self.results if r.get("human_review")]
+        if review_cases:
+            print(f"\n🔍 人工复核清单 ({len(review_cases)} 个):")
+            for r in review_cases:
+                print(f"  - [{r['id']}] 拒答信号: {r.get('refusal_detected', False)} | {r['question'][:40]}...")
 
-            #保存详细报告
-            report = {
-                "timestamp": datetime.now().isoformat(),
-                "summary": {
-                    "total": total,
-                    "success": success_count,
-                    "success_rate": success_count / total * 100,
-                    "avg_elapsed": avg_elapsed,
-                    "total_tokens": total_tokens
-                },
-                "categories": categories,
-                "details": self.results
-            }
+        # 失败案例分析
+        failed = [r for r in self.results if not r["overall_success"]]
+        if failed:
+            print(f"\n❌ 失败案例 ({len(failed)} 个):")
+            for r in failed[:10]:  #最多显示十个
+                print(f"  - [{r['id']}] ({r['category']}/{r.get('behavior', 'keywords')}) {r['question'][:30]}...")
+                if r["error"]:
+                    print(f"    错误: {r['error'][:100]}")
 
-            report_file = f"tests/evaluation_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-            with open(report_file, 'w', encoding='utf-8') as f:
-                json.dump(report, f, ensure_ascii=False, indent=2)
+        #保存详细报告
+        report = {
+            "timestamp": datetime.now().isoformat(),
+            "summary": {
+                "total": total,
+                "success": success_count,
+                "success_rate": success_count / total * 100,
+                "timeout_count": timeout_count,
+                "avg_elapsed": avg_elapsed,
+                "avg_tokens": avg_tokens,
+                "total_tokens": total_tokens
+            },
+            "categories": {
+                cat: {
+                    "total": stats["total"],
+                    "success": stats["success"],
+                    "success_rate": stats["success"] / stats["total"] * 100,
+                    "avg_elapsed": stats["elapsed_sum"] / stats["total"],
+                    "avg_tokens": stats["tokens_sum"] / stats["total"]
+                } for cat, stats in categories.items()
+            },
+            "details": self.results
+        }
 
-            print(f"\n📄 详细报告已保存到: {report_file}")
+        report_file = f"tests/evaluation_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        with open(report_file, 'w', encoding='utf-8') as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+
+        print(f"\n📄 详细报告已保存到: {report_file}")
 
 
 
@@ -235,12 +280,18 @@ async def wait_for_service(retries=5, delay=2) -> bool:
 
 async def main():
     """主流程:先等服务就绪,再跑评估"""
+    parser = argparse.ArgumentParser(description="AgentForge 自动化评测脚本")
+    parser.add_argument("--concurrency", type=int, default=1, help="并发度（默认 1 串行；正式对照必须用 1）")
+    parser.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0=全部）")
+    parser.add_argument("--smoke", action="store_true", help="冒烟模式：只跑 S01/L01/R01/I01 四题验证三种判定")
+    parser.add_argument("--max-seconds", type=float, default=120.0, help="单题超时判挂阈值（秒）")
+    args = parser.parse_args()
+
     if not await wait_for_service():
         print("❌ 无法连接到服务，请确保 docker-compose 已启动")
         return
-    #运行评估
-    evaluator = Evaluator()
-    await evaluator.run_evaluation("tests/test_questions.json")
+    evaluator = Evaluator(max_seconds=args.max_seconds, concurrency=args.concurrency)
+    await evaluator.run_evaluation("tests/test_questions.json", limit=args.limit, smoke=args.smoke)
 
 if __name__ == '__main__':
     asyncio.run(main())
