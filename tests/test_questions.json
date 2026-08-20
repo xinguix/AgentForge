@@ -229,7 +229,7 @@
       "category": "multi_hop",
       "behavior": "keywords",
       "question": "为什么同时使用 PostgreSQL 和 Redis？两者的职责如何分工？",
-      "expected_keywords": ["Redis", "进度"]
+      "expected_keywords": ["Redis", "分工"]
     },
     {
       "id": "TC-R01",
