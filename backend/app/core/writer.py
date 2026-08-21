@@ -60,8 +60,11 @@ async def writer_node(state: AgentState, agent_config=None) -> dict:
         input_data["valid_results_count"] = len(valid_results)
 
         fallback_texts = ("未找到相关信息", "搜索失败")
+        def _is_failed_search(s: str) -> bool:
+            stripped = s.strip()#去掉首尾空白字符
+            return stripped.startswith(fallback_texts)#检查字符串是否以fallback_texts 开头
         if not valid_results or all(
-            any(t in s.get("search_result", "") for t in fallback_texts) for s in valid_results
+            _is_failed_search(s.get("search_result", "")) for s in valid_results
         ):
             # 分支1： 先看plan里面有没有research步骤
             plan = state.get("plan")

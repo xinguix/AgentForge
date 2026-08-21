@@ -201,7 +201,7 @@
       "category": "multi_hop",
       "behavior": "keywords",
       "question": "任务执行进度是如何记录的？任务中断后如何恢复？",
-      "expected_keywords": ["Redis", "checkpoint"]
+      "expected_keywords": ["checkpoint", "Redis"]
     },
     {
       "id": "TC-M03",

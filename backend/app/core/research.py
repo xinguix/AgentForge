@@ -6,6 +6,7 @@ from langchain_core.runnables import RunnableConfig
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import settings
+from .reranker import rerank_chunks
 from .database import AsyncSessionLocal
 from .state import AgentState
 from ..services.trace_service import TraceService
@@ -140,16 +141,17 @@ async def hybrid_search(query: str, db: AsyncSession, user_id: str=settings.defa
     if use_web and use_kb:
         web_result, internal_chunks = await asyncio.gather(
             web_search(query, max_results=2),
-            VectorService.search_similar(db, query, user_id, top_k=5),
+            VectorService.search_similar(db, query, user_id, top_k=settings.rerank_candidate_k),#candidate:候选
         )
     elif use_web:
         web_result = await web_search(query, max_results=2)
     elif use_kb:
-        internal_chunks = await VectorService.search_similar(db, query, user_id, top_k=5)
+        internal_chunks = await VectorService.search_similar(db, query, user_id, top_k=settings.rerank_candidate_k)
 
     if internal_chunks:
         hits = [c for c in internal_chunks
                 if c.get("score", 0.0) >= settings.vector_similarity_threshold]
+        hits = rerank_chunks(query, hits, top_k=settings.rerank_top_k)
         if hits:
             results.append("【企业内部知识库】")
             for chunk in hits:

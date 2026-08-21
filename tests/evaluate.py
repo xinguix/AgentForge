@@ -150,7 +150,7 @@ class Evaluator:
 
         return result
 
-    async def run_evaluation(self, test_file: str, limit: int = 0, smoke: bool = False):
+    async def run_evaluation(self, test_file: str, limit: int = 0, smoke: bool = False, only: str=""):
         """运行完整评估（支持并发、冒烟模式、题数限制）"""
         #1.加载测试用例
         with open(test_file, 'r', encoding='utf-8') as f:
@@ -160,6 +160,9 @@ class Evaluator:
             # 冒烟模式：每个判定类型各选一题，快速验证脚本逻辑
             smoke_ids = {"TC-S01", "TC-L01", "TC-R01", "TC-I01"}
             test_cases = [c for c in test_cases if c["id"] in smoke_ids]
+        if only:
+            only_ids = {x.strip() for x in only.split(",") if x.strip()}
+            test_cases = [c for c in test_cases if c["id"] in only_ids]
         if limit > 0:
             test_cases = test_cases[:limit]
 
@@ -256,7 +259,7 @@ class Evaluator:
             "details": self.results
         }
 
-        report_file = f"tests/evaluation_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        report_file = f"tests/reports/evaluation_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         with open(report_file, 'w', encoding='utf-8') as f:
             json.dump(report, f, ensure_ascii=False, indent=2)
 
@@ -283,6 +286,7 @@ async def main():
     parser = argparse.ArgumentParser(description="AgentForge 自动化评测脚本")
     parser.add_argument("--concurrency", type=int, default=1, help="并发度（默认 1 串行；正式对照必须用 1）")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 题（0=全部）")
+    parser.add_argument("--only", type=str, default="", help="只跑指定用例ID（逗号分隔，如 TC-M02）,优先于 --limit")
     parser.add_argument("--smoke", action="store_true", help="冒烟模式：只跑 S01/L01/R01/I01 四题验证三种判定")
     parser.add_argument("--max-seconds", type=float, default=120.0, help="单题超时判挂阈值（秒）")
     args = parser.parse_args()
@@ -291,7 +295,7 @@ async def main():
         print("❌ 无法连接到服务，请确保 docker-compose 已启动")
         return
     evaluator = Evaluator(max_seconds=args.max_seconds, concurrency=args.concurrency)
-    await evaluator.run_evaluation("tests/test_questions.json", limit=args.limit, smoke=args.smoke)
+    await evaluator.run_evaluation("tests/test_questions.json", limit=args.limit, smoke=args.smoke, only=args.only)
 
 if __name__ == '__main__':
     asyncio.run(main())
