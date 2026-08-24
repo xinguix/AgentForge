@@ -131,7 +131,7 @@
       "category": "local",
       "behavior": "keywords",
       "question": "AgentForge 的 Roadmap 中规划了哪些尚未实现的功能？",
-      "expected_keywords": ["Rerank"]
+      "expected_keywords": ["Milvus"]
     },
     {
       "id": "TC-L07",
