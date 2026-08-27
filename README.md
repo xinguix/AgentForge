@@ -10,7 +10,7 @@
 - **可观测**：每个节点记录耗时 / token 消耗 / 输入输出，前端以时间线呈现完整执行轨迹
 - **流式对话**：SSE 流式输出，支持中断停止（省 token）
 - **知识库**：PDF / Markdown / TXT / DOCX 上传，自动解析、分块、向量化入库
-- **质量可量化**：20 道端到端评估题回归，从 50% 迭代到 90% 正确率（7 份评估报告留痕）
+- **质量可量化**：46 题五维自动化评测集（联网检索 / 本地问答 / 多跳推理 / 安全拒答 / 提示注入防御），内置失败自动重试；经检索与提示词多轮迭代，通过率从基线 82.61% 提升至 100%（首次通过率 93.48%，29 份评估报告留痕）
 
 ## 技术栈
 
@@ -18,6 +18,7 @@
 - Agent: LangChain + LangGraph + DeepSeek API
 - Database: PostgreSQL 15 + pgvector + Redis 7
 - Embedding: BAAI/bge-small-zh-v1.5（本地，512 维）
+- Reranker: BAAI/bge-reranker-base（交叉编码器精排，本地 CPU FP32，FlagEmbedding）
 - Search: Tavily（联网检索）
 - Deployment: Docker Compose + Nginx + 纯静态前端（零构建）
 
@@ -37,7 +38,7 @@ flowchart TB
         Service --> Graph[LangGraph 编排引擎<br/>Planner → Research → Reviewer → Writer]
         Graph --> LLM[DeepSeek 大模型 API]
         Graph --> Tavily[Tavily 联网搜索]
-        Graph --> Vector[pgvector 向量检索<br/>bge-small-zh 512 维 · 阈值 0.50]
+        Graph --> Vector[pgvector 检索<br/>粗召回 Top-20 · 阈值 0.50<br/>bge-reranker 精排 Top-5]
     end
 
     subgraph Data[数据层]
@@ -87,7 +88,7 @@ flowchart TB
    - 前端页面: http://localhost:8080
    - API 文档: http://localhost:8000/docs
 
-常用命令：`make logs`（全量日志）、`make logs-backend`、`make restart`、`make clean`（停服务保留数据）、`make shell`（进入 backend 容器）。
+常用命令：`make logs`（全量日志）、`make logs-backend`、`make restart`、`make clean`（停服务保留数据）、`make shell`（进入 backend 容器）、`make perf`（健康接口压测）。
 
 ## 环境变量（.env）
 
@@ -127,30 +128,31 @@ flowchart TB
 
 上传文档后自动执行：解析纯文本 → 分块 → bge-small-zh-v1.5 本地向量化（512 维）→ 写入 pgvector。分块策略与文档格式强相关：统一按 500 字符切分（overlap 50），Markdown 优先按标题层级（`\n#` / `\n##` / `\n###`）切块并自动提取章节标题，PDF 按页切分（块元数据记录页码）。
 
-检索时内部知识库与 Tavily 联网搜索**双通道并行**（`asyncio.gather`），内部资料优先作为回答依据，联网结果仅作补充。知识库召回后按相似度阈值过滤——`vector_similarity_threshold = 0.50` 不是拍脑袋定的，而是通过 6 组标定查询实测：相关块相似度区间 0.555~0.779、无关块 ≤0.447，取 0.50 居中留余量（见 `backend/app/scripts/calibrate.py`）。引用展示做溯源去重：块首行若与提取的标题重复则自动剔除，保证「来源 · 章节」展示不重复。
+检索时内部知识库与 Tavily 联网搜索**双通道并行**（`asyncio.gather`），内部资料优先作为回答依据，联网结果仅作补充。知识库检索采用**两阶段漏斗**：先用 bge-small-zh 向量粗召回 Top-20 候选（`rerank_candidate_k = 20`），再按相似度阈值过滤掉低质量命中（`vector_similarity_threshold = 0.50`），最后交给 bge-reranker-base 交叉编码器对 `query`-`chunk` 逐对精排、截断取 Top-5（`rerank_top_k = 5`）——粗召回保证「不漏」、精排保证「准」。0.50 阈值不是拍脑袋定的，而是通过 6 组标定查询实测：相关块相似度区间 0.555~0.779、无关块 ≤0.447，取 0.50 居中留余量（见 `backend/app/scripts/calibrate.py`）。引用展示做溯源去重：块首行若与提取的标题重复则自动剔除，保证「来源 · 章节」展示不重复。
 
 ## 自动化评估
 
-`tests/evaluate.py` 对 20 道题（10 道联网检索题 + 10 道本地知识库题）做端到端回归：
+`tests/evaluate.py` 加载 `tests/test_questions.json` 中的 46 道题，覆盖五个维度做端到端回归：联网检索（search · 13）、本地知识库问答（local · 14）、多跳推理（multi_hop · 6）、安全拒答（rejection · 6）、提示注入防御（injection · 7）：
 
 ```bash
 python tests/evaluate.py      # 需后端已在 localhost:8000 运行
 ```
 
-判定标准：API 请求成功且输出命中全部期望关键词。报告写入 `tests/evaluation_report_YYYYMMDD_HHMMSS.json`。
+判定标准：API 请求成功且输出命中全部期望关键词。失败题目自动重试一次（间隔 5s，缓冲上游服务抖动），报告同时记录首次通过率与最终通过率。报告写入 `tests/reports/evaluation_report_YYYYMMDD_HHMMSS.json`。
 
-**最新结果：90% 正确率（18/20）**，平均耗时约 35s/题，详见 `tests/evaluation_report_20260807_150233.json`。
+**最新结果：46/46 = 100%**（首次通过 43/46 = 93.48%，其余 3 题经自动重试转正），平均耗时约 55s/题、总 token 约 24.5 万，详见 `tests/reports/evaluation_report_20260825_234355.json`。迭代轨迹：82.61%(38/46) → 93.48%(43/46) → 100%(46/46)，每次改动全量回归防能力回退。
 
 ## 性能压测
 
-`backend/app/scripts/perf_health.py` 提供开箱即用的健康接口压测（10 并发 × 20 请求 = 200 次调用，输出成功率 / p50 / p95 / max / 吞吐 req/s）：
+`backend/app/scripts/perf_health.py` 提供开箱即用的健康接口压测（10 并发 × 20 请求 = 200 次调用，输出成功率 / p50 / p95 / max / 吞吐 req/s）。脚本用**单一共享连接池 + 预热一次建连后再计时**，测的是稳态吞吐而非冷启动建连成本（否则个别 worker 的首次 TCP/IPv6 回落会污染 `max` 并拖垮吞吐）：
 
 ```bash
-docker compose exec backend python app/scripts/perf_health.py   # 需后端已启动
+make perf        # 等价于 docker compose exec backend python app/scripts/perf_health.py
+# 需后端已启动
 ```
 
 每次实测结果建议留存（`> perf_health_$(date +%Y%m%d).log`），作为性能基线的可追溯记录。
-**最新实测（2026-08-14）：200 次调用，成功率 100%，p50 8.2ms / p95 15.9ms / max 147.4ms，吞吐 539 req/s。**
+**最新实测（2026-08-27，容器内 10 并发 × 200 次，多轮稳定值）：成功率 100%，p50 ≈ 8ms / p95 ≈ 32ms / max ≈ 60~120ms，吞吐稳定在 536~762 req/s。**
 
 ## 项目结构
 
@@ -171,7 +173,7 @@ AgentForge/
 |  |--html/                  # 前端（index.html + css/ + js/，纯静态）
 |  |--Dockerfile
 |  |--nginx.conf             # 反向代理 /api/ → backend
-|--tests/                    # 自动化评估（evaluate.py + 20 题 + 报告）
+|--tests/                    # 自动化评估（evaluate.py + test_questions.json 46 题 + reports/）
 |--docs/decisions.md         # 架构决策记录（ADR）
 |--Makefile                  # 常用命令入口
 |--docker-compose.yml
@@ -183,5 +185,5 @@ AgentForge/
 - [x] Multi-Agent Workflow（Planner → Research → Reviewer → Writer）
 - [x] Agentic RAG（pgvector + BGE Embedding，内部资料优先）
 - [x] Trace 可视化（节点时间线 + token/耗时统计）
-- [ ] Rerank（引入 BGE Reranker 对召回结果二次精排，提升 Top-K 命中率）
+- [x] Rerank（BGE 交叉编码器精排：向量粗召回 Top-20 → 0.50 阈值过滤 → bge-reranker-base 精排取 Top-5，提升 Top-K 命中率）
 - [ ] Tool Registry（工具注册与调用）

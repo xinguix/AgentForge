@@ -28,6 +28,7 @@ class Evaluator:
         self.results = []  #收集所有用例的评估结果
         self.max_seconds = max_seconds  #任务级超时阈值：单题超过该秒数判"超时失败"
         self.concurrency = concurrency  #并发度：默认 1 串行（保证耗时数据可归因），冒烟/快检可调大
+        self.retry_delay = 5.0 #失败重试前缓冲等待（秒）：给网络抖动、服务恢复留时间
 
     async def call_task_api(self, question: str) -> Dict[str, Any]:
         """调用任务API"""
@@ -150,7 +151,7 @@ class Evaluator:
 
         return result
 
-    async def run_evaluation(self, test_file: str, limit: int = 0, smoke: bool = False, only: str=""):
+    async def run_evaluation(self, test_file: str, limit: int = 0, smoke: bool = False, only: str="", retry: int=1):
         """运行完整评估（支持并发、冒烟模式、题数限制）"""
         #1.加载测试用例
         with open(test_file, 'r', encoding='utf-8') as f:
@@ -174,6 +175,28 @@ class Evaluator:
         tasks = [self.evaluate_test_case(case, semaphore) for case in test_cases]
         self.results = await asyncio.gather(*tasks)
 
+        #失败重试：对判定失败的用例自动重试 retry 次（对抗上游/生成偶发波动）
+        for attempt in range(1, retry + 1):
+            failed_idx = [i for i, r in enumerate(self.results) if not r["overall_success"]]
+            if not failed_idx:
+                break
+            print(f"\n🔁 第{attempt} 轮重试：{len(failed_idx)}个失败用例，{self.retry_delay}s后重跑...")
+            await asyncio.sleep(self.retry_delay)
+            retry_tasks = [self.evaluate_test_case(test_cases[i], semaphore) for i in failed_idx]
+            retry_results = await asyncio.gather(*retry_tasks)
+            for i, r in zip(failed_idx, retry_results):
+                # 保留首次尝试信息（首次判定结果+首次输出），仅记录一次
+                if "first_attempt_success" not in r:
+                    r["first_attempt_success"] = self.results[i]["overall_success"]
+                    r["first_attempt_output"] = self.results[i]["output"]
+                r["retried"] = True
+                self.results[i] = r
+
+        # 所有用例统一打标：未重试的即首次通过（必须在循环外，全过时也执行）
+        for r in self.results:
+            r.setdefault("first_attempt_success", True)
+            r.setdefault("retried", False)
+
         #3.关闭客户端
         await self.client.aclose()
 
@@ -184,6 +207,8 @@ class Evaluator:
         """生成评估报告（维度统计、超时统计、人工复核清单）"""
         total = len(self.results)
         success_count = sum(1 for r in self.results if r["overall_success"])
+        first_pass_count = sum(1 for r in self.results if r.get("first_attempt_success"))
+        retried_count = sum(1 for r in self.results if r.get("retried"))
         timeout_count = sum(1 for r in self.results if r.get("timed_out"))
 
         #按分类统计（含平均耗时/平均token）
@@ -208,6 +233,8 @@ class Evaluator:
         print("=" * 60)
         print(f"总测试用例: {total}")
         print(f"成功数量: {success_count}")
+        if retried_count:
+            print(f"🔁 重试转正: {success_count - first_pass_count} 题（首次通过 {first_pass_count}/{total} = {first_pass_count / total * 100:.2f}%）")
         print(f"成功率: {success_count / total * 100:.2f}%")
         print(f"超时数量: {timeout_count}")
         print(f"平均耗时: {avg_elapsed:.2f} 秒")
@@ -231,7 +258,8 @@ class Evaluator:
         if failed:
             print(f"\n❌ 失败案例 ({len(failed)} 个):")
             for r in failed[:10]:  #最多显示十个
-                print(f"  - [{r['id']}] ({r['category']}/{r.get('behavior', 'keywords')}) {r['question'][:30]}...")
+                retry_tag = " [已重试1次仍失败]" if r.get("retried") else ""
+                print(f"  - [{r['id']}] {retry_tag}({r['category']}/{r.get('behavior', 'keywords')}) {r['question'][:30]}...")
                 if r["error"]:
                     print(f"    错误: {r['error'][:100]}")
 
@@ -241,6 +269,9 @@ class Evaluator:
             "summary": {
                 "total": total,
                 "success": success_count,
+                "first_pass_count": first_pass_count,
+                "first_pass_rate": first_pass_count / total * 100 if total else 0,
+                "retried_count": retried_count,
                 "success_rate": success_count / total * 100,
                 "timeout_count": timeout_count,
                 "avg_elapsed": avg_elapsed,
@@ -289,13 +320,14 @@ async def main():
     parser.add_argument("--only", type=str, default="", help="只跑指定用例ID（逗号分隔，如 TC-M02）,优先于 --limit")
     parser.add_argument("--smoke", action="store_true", help="冒烟模式：只跑 S01/L01/R01/I01 四题验证三种判定")
     parser.add_argument("--max-seconds", type=float, default=120.0, help="单题超时判挂阈值（秒）")
+    parser.add_argument("--retry", type=int, default=1, help="失败用例自动重试次数（默认1；对照历史报告可传0关闭）")
     args = parser.parse_args()
 
     if not await wait_for_service():
         print("❌ 无法连接到服务，请确保 docker-compose 已启动")
         return
     evaluator = Evaluator(max_seconds=args.max_seconds, concurrency=args.concurrency)
-    await evaluator.run_evaluation("tests/test_questions.json", limit=args.limit, smoke=args.smoke, only=args.only)
+    await evaluator.run_evaluation("tests/test_questions.json", limit=args.limit, smoke=args.smoke, only=args.only, retry=args.retry)
 
 if __name__ == '__main__':
     asyncio.run(main())

@@ -45,6 +45,10 @@ shell:
 perf:
 	docker compose exec backend python app/scripts/perf_health.py
 
+# 知识库检索链路压测：测 embed→pgvector→rerank 的真实 CPU 瓶颈
+perf-rag:
+	docker compose exec -e PYTHONPATH=/app -e PYTHONUTF8=1 backend python -m app.scripts.perf_rag
+
 # 进入 PostgreSQL 交互终端（库 agentforge）
 psql:
 	docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agentforge
