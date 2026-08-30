@@ -37,6 +37,8 @@ class AgentState(TypedDict):
 
     agent_config: Optional[Dict[str, Any]]
 
+    error_class: Optional[str]  #"transient"(瞬时，重试可能成功)/"deterministic"(确定性，重试必复现)/None
+
 def agent_model(state: AgentState) -> Optional[str]:
     #读取会话绑定的Agent配置（对话选中Agent时注入，供各节点读取），未绑定agent时返回None(走全局默认)
     agent_config = state.get("agent_config") or {}

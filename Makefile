@@ -5,13 +5,13 @@
 
 help:
 	@echo Commands:
-	@echo   make up          - start all services (background)
+	@echo "  make up          - start all services (background)"
 	@echo   make down        - stop all services
 	@echo   make build       - rebuild images and start
 	@echo   make logs        - follow all logs
 	@echo   make logs-backend- follow backend logs
 	@echo   make restart     - restart all services
-	@echo   make clean       - stop and remove containers (keep data volumes)
+	@echo "  make clean       - stop and remove containers (keep data volumes)"
 	@echo   make shell       - open backend container shell
 
 up:

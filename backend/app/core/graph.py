@@ -97,15 +97,17 @@ def route_after_reviewer(state: AgentState) -> Literal["research", "writer"]:
     """
     status = state.get("review_status", "pass")
     retry_count = state.get("retry_count", 0)
+    error_class = state.get("error_class")
 
     if status == "pass":
         #审查通过：回research节点跳过reviewer步骤（research节点会把索引+1推进）
         return "research"
-    elif retry_count < MAX_RETRIES:
-        return "research"
-    else:
-        #重试次数用尽，放弃重试，进入writer
+    if error_class == "deterministic":
+        #确定性错误：重跑必然复现，直接兜底成文，省下无效重试
         return "writer"
+    if retry_count < MAX_RETRIES:
+        return "research"
+    return "writer"
 
 #构建图
 def build_agent_graph(checkpointer):

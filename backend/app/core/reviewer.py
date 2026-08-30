@@ -63,7 +63,7 @@ async def review_node(state: AgentState) -> dict:
                     token_used=0,
                     status="success"
                 )
-            return {"review_status": "pass"}
+            return {"review_status": "pass", "error_class": None}
 
         current_step = plan.steps[current_idx]
         input_data["step_id"] = current_step.step_id
@@ -81,6 +81,12 @@ async def review_node(state: AgentState) -> dict:
         if "搜索失败" in research_summary or "无搜索结果" in research_summary:
             review_status = "fail"
             retry_count = state.get("retry_count", 0) + 1
+            if research_summary.startswith("[transient]"):
+                error_class = "transient"
+            elif research_summary.startswith("[deterministic]"):
+                error_class = "deterministic"
+            else:
+                error_class = None
             output_data = {"decision": review_status, "retry_count": retry_count}
             async with AsyncSessionLocal() as db:
                 await TraceService.record_run(
@@ -97,6 +103,7 @@ async def review_node(state: AgentState) -> dict:
             return {
                 "review_status": review_status,
                 "retry_count": retry_count,
+                "error_class": error_class,
                 "current_step_index": current_idx - 1
             }
 
@@ -119,6 +126,7 @@ async def review_node(state: AgentState) -> dict:
             return {
                 "review_status": review_status,
                 "retry_count": retry_count,
+                "error_class": None,
                 "current_step_index": current_idx - 1
             }
 
@@ -164,6 +172,7 @@ async def review_node(state: AgentState) -> dict:
         return {
             "review_status": review_status,
             "retry_count": output_data["retry_count"],
+            "error_class": None,
             "current_step_index": current_idx - 1 if review_status in ("fail", "retry") else current_idx
         }
 

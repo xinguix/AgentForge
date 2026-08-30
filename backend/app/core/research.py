@@ -14,6 +14,9 @@ from ..services.vector_service import VectorService
 from ..tools.search_tool import web_search
 from ..schemas.plan import PlanStep
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 async def research_node(state: AgentState, config: RunnableConfig) -> dict:
     """
@@ -22,6 +25,14 @@ async def research_node(state: AgentState, config: RunnableConfig) -> dict:
     """
     start_time = time.time()
     task_id = state.get("task_id", "unknown")
+
+    #瞬时错误重试前指数退避（1s->2s->4s,封顶8s）
+    error_class = state.get("error_class")
+    retry_count = state.get("retry_count", 0)
+    if error_class == "transient" and retry_count > 0:
+        delay = min(2 ** (retry_count - 1), 8)
+        logger.info(f"transient 错误重试:退避{delay}s(retry_count={retry_count})")
+        await asyncio.sleep(delay)
 
     db = config.get("configurable", {}).get("db")
     #读取当前计划
