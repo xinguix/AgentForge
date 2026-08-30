@@ -4,7 +4,7 @@
 
 ## 核心特性
 
-- **多 Agent 工作流**：LangGraph 状态图 + 条件边编排，Reviewer 质检不通过自动回炉重试（最多 2 次），避免死循环
+- **多 Agent 工作流**：LangGraph 状态图 + 条件边编排，Reviewer 质检不通过自动回炉；失败重试按错误分类路由——瞬时故障（限流/网络抖动）带指数退避重试（最多 2 次），确定性故障（结构/参数错误）跳过重试直接兜底成文，不浪费无效算力
 - **Agentic RAG**：企业知识库（pgvector + bge-small-zh-v1.5 中文向量检索）与 Tavily 联网搜索双通道取证，内部资料优先
 - **断点续跑**：AsyncPostgresSaver 持久化执行状态，失败任务可一键从 Checkpoint 恢复
 - **可观测**：每个节点记录耗时 / token 消耗 / 输入输出，前端以时间线呈现完整执行轨迹
@@ -186,4 +186,5 @@ AgentForge/
 - [x] Agentic RAG（pgvector + BGE Embedding，内部资料优先）
 - [x] Trace 可视化（节点时间线 + token/耗时统计）
 - [x] Rerank（BGE 交叉编码器精排：向量粗召回 Top-20 → 0.50 阈值过滤 → bge-reranker-base 精排取 Top-5，提升 Top-K 命中率）
+- [x] 错误分类重试（失败按 transient / deterministic 路由：瞬时故障带指数退避重试，确定性故障跳过重试直接兜底，runs 表保留根因日志）
 - [ ] Tool Registry（工具注册与调用）
