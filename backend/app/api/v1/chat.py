@@ -12,10 +12,10 @@ router = APIRouter(prefix="/chat", tags=["对话"])
 
 #非流式输出
 @router.post("/", response_model=ChatResponse)
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, db: AsyncSession = Depends(get_db)):
     """发送消息给Agent,获取AI回答"""
     try:
-        result = await ChatService.generate_response(request)
+        result = await ChatService.generate_response(request, db)
         return ChatResponse(
             answer=result["answer"],
             model=result["model"]

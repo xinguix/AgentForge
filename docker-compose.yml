@@ -80,6 +80,8 @@ services:
     restart: unless-stopped
     volumes:
       - ./frontend/html:/usr/share/nginx/html
+      # nginx 配置挂载进来，改完 docker compose up -d frontend 即可生效，不用重建镜像
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
 
 volumes:
   pg_data:

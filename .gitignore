@@ -47,6 +47,4 @@ htmlcov/
 
 # ==================== 评估产物（每次运行生成，不入库） ====================
 tests/evaluation_report_*.json
-
-t
 tests/reports/

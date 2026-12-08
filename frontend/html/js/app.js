@@ -192,7 +192,18 @@ async function runChatStream(payload, bubble, extra) {
         detail.innerHTML = '<pre>加载中…</pre>';
         try {
           const raw = await API.getTraceRaw(taskId);
-          const node = (raw || []).find(r => r.node === el.dataset.node);
+          // /trace/raw 返回的字段是 node / type / input / output / latency_ms / tokens / status，
+          // 不是数据库列名 node_name、也不是 token_used —— 这里按接口真实字段匹配。
+          // 同一节点可能有多条记录（research 按步骤重复，还夹着 {"skipped": ...} 空转），
+          // 优先取「成功且不是 skipped」的最后一条，其次成功记录，最后兜底最后一条。
+          const rows = (raw || []).filter(r => (r.node ?? r.node_name ?? r.name) === el.dataset.node);
+          const meaningful = rows.filter(
+            r => r.status === "success" && !String(r.output || "").includes('"skipped"')
+          );
+          const node =
+            meaningful.pop() ||
+            rows.filter(r => r.status === "success").pop() ||
+            rows.pop();
           if (!node) {
             detail.innerHTML = '<pre>该节点暂无记录</pre>';
             return;
@@ -286,8 +297,21 @@ async function runChatStream(payload, bubble, extra) {
     $("#chatStop").hidden = false;
     chatState.controller = new AbortController();
     API.chatStream(payload, onEvent, chatState.controller.signal)
-      .then(() => {
+      .then(async () => {
         bubble.classList.remove("cursor");
+        // 兜底：SSE 只推了 thinking（writer 的 token 没流式吐出来）时，
+        // 前端拿不到任何文字，但后端已经把答案落库了 —— 直接按 task_id 取回最终报告
+        if (!acc.trim() && taskId) {
+          try {
+            const t = await API.getTask(taskId);
+            if (t && t.output) {
+              acc = t.output;
+              bubble.innerHTML = renderMarkdown(acc);
+            }
+          } catch (e) {
+            console.warn("[chat] 兜底取任务答案失败:", e);
+          }
+        }
         if (!acc.trim()) bubble.textContent = "（无返回内容）";
         chatState.history.push({ role: "bot", content: acc.trim() || "（无返回内容）" });
         saveChatHistory();
@@ -524,6 +548,15 @@ async function openTaskDetail(id) {
 function bindDropzone() {
   const dz = $("#dropzone");
   const fileInput = $("#kbFile");
+  if (!dz || !fileInput) {
+    console.warn("[kb] dropzone 或 kbFile 不存在，上传功能未绑定");
+    return;
+  }
+
+  // 隐藏的 input 是 dropzone 的子元素：input.click() 触发的事件会冒泡回 dropzone，
+  // 又调用一次 input.click()，形成递归，部分浏览器会因此直接吞掉文件选择框。
+  // 这里在 input 上掐断冒泡，保证"点一次只弹一次"。
+  fileInput.addEventListener("click", e => e.stopPropagation());
 
   dz.addEventListener("click", () => fileInput.click());
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("drag"); });
@@ -540,9 +573,22 @@ function bindDropzone() {
 }
 
 async function uploadDoc(file) {
+  if (!file) return;
   const prog = $("#kbProgress");
   const fill = $("#kbBarFill");
   const txt = $("#kbBarText");
+  if (!prog || !fill || !txt) {
+    console.error("[kb] 进度元素缺失（#kbProgress/#kbBarFill/#kbBarText），无法显示进度");
+    toast("页面缺少上传进度元素，请刷新后重试", "err");
+    return;
+  }
+  // 文件大小上限：与 nginx 的 client_max_body_size 保持一致（50MB）
+  const MAX = 50 * 1024 * 1024;
+  if (file.size > MAX) {
+    toast("文件超过 50MB，请先拆分或压缩", "err");
+    return;
+  }
+  console.log("[kb] upload start:", file.name, file.size + "B", file.type || "(未知类型)");
   prog.hidden = false;
   fill.style.width = "20%";
   txt.textContent = "上传中：" + file.name;
@@ -556,6 +602,7 @@ async function uploadDoc(file) {
     }, 400);
 
     const res = await API.uploadDoc(file);
+    console.log("[kb] upload done:", res);
     clearInterval(timer);
     fill.style.width = "100%";
     txt.textContent = "解析 + 向量化完成，共 " + res.chunk_count + " 块";
@@ -570,6 +617,7 @@ async function uploadDoc(file) {
     toast("文档已入库：" + file.name, "ok");
     refreshDocList();
   } catch (e) {
+    console.error("[kb] upload failed:", e);
     fill.style.width = "100%";
     fill.style.background = "var(--red)";
     txt.textContent = "上传失败：" + e.message;

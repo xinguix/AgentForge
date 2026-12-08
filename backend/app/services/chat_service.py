@@ -19,12 +19,22 @@ from ..schemas.chat import  ChatRequest
 
 class ChatService:
     @staticmethod
-    async def generate_response(request: ChatRequest) -> dict:
+    async def generate_response(request: ChatRequest, db=None) -> dict:
         """处理用户消息，返回AI回答和token信息"""
 
         #1.获取编译好的图
         graph = await get_graph()
 
+        new_task = Task(
+            id=str(uuid.uuid4()),
+            user_id="default_user",
+            status=TaskStatus.RUNNING,
+            input=request.message,
+            agent_id=request.agent_id
+        )
+        db.add(new_task)
+        await db.commit()
+        await db.refresh(new_task)
 
         #2.构造输入状态（LangGraph的初始状态）
         # 如果有system_prompt,封装成SystemMessage;否则只传HumanMessage
@@ -33,23 +43,37 @@ class ChatService:
             messages.append(SystemMessage(content=request.system_prompt))
         messages.append(HumanMessage(content=request.message))
 
-        initial_state = {"messages": messages}
-        print(f"DEBUG_CHAT: initial_state = {initial_state}")
+        initial_state = {"messages": messages, "task_id": new_task.id}
 
-        #3.异步调用图（ainvoke）
-        #注意：图会一直执行到触发END节点
-        final_state = await graph.ainvoke(initial_state)
-        print("生成的计划", final_state.get("plan"))
-        #4.从最终状态中提取AI的答复
+        try:
+            final_state = await graph.ainvoke(
+                initial_state,
+                config={"configurable": {"thread_id": new_task.id, "db": db}},
+            )
+        except Exception:
+            new_task.status = TaskStatus.FAILED
+            await db.commit()
+            raise
+
+        # 4.从最终状态中提取AI的答复
         # final_state["messages"]是所有消息的列表，最后一条是AI的回复
-        ai_messages = [msg for msg in final_state.get("messages",[]) if isinstance(msg, AIMessage)]
-        if not ai_messages:
+        answer = final_state.get("final_answer")
+        if not answer:
+            ai_messages = [msg for msg in final_state.get("messages", []) if isinstance(msg, AIMessage)]
+            answer = ai_messages[-1].content if ai_messages else None
+        if not answer:
             raise ValueError("AI没有返回任何消息")
-
         last_ai_message = ai_messages[-1]
 
+        new_task.status = TaskStatus.COMPLETED
+        new_task.output = answer
+        plan = final_state.get("plan")
+        if plan is not None:
+            new_task.plan_data = plan.model_dump(mode="json") if hasattr(plan, "model_dump") else plan
+        await db.commit()
+
         return {
-            "answer": last_ai_message.content,
+            "answer": answer,
             "model": settings.default_model
         }
     @staticmethod

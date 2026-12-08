@@ -25,7 +25,9 @@ async def get_postgres_checkpointer():
     global _checkpointer
     if _checkpointer is None:
         pool = AsyncConnectionPool(
-            settings.database_url.replace("postgresql+asyncpg://", "postgresql://")
+            settings.database_url.replace("postgresql+asyncpg://", "postgresql://"),
+            kwargs={"autocommit": True, "prepare_threshold": 0},
+            open=False,
         )
         await pool.open()
         _checkpointer = AsyncPostgresSaver(pool)

@@ -84,7 +84,15 @@ const API = {
 async function handleRes(r) {
   if (!r.ok) {
     let detail = "HTTP " + r.status;
-    try { const j = await r.json(); detail = j.detail || detail; } catch { /* 忽略 */ }
+    try {
+      const j = await r.json();
+      detail = j.detail || detail;
+    } catch {
+      // 响应不是 JSON：多半是 nginx 自己的报错页
+      if (r.status === 413) detail = "文件超过上传上限（nginx client_max_body_size）";
+      else if (r.status === 502 || r.status === 504) detail = "后端不可用（nginx " + r.status + "），检查 backend 容器";
+      else detail = "HTTP " + r.status + "（响应不是 JSON，可能是网关报错页）";
+    }
     throw new Error(detail);
   }
   if (r.status === 204) return null;
