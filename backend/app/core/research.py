@@ -150,11 +150,17 @@ async def _retrieve_knowledge_chunks(query: str, db: AsyncSession, user_id: str)
     知识库召回：
     - hybrid_enabled=True：向量（语义）+ BM25（关键词）双通道，RRF 融合后进 rerank；
     - hybrid_enabled=False：退回纯向量检索，行为与改造前完全一致。
-    注意：0.50 是余弦相似度阈值，只作用于向量通道，BM25 分数不能套用这个阈值。
+
+    注意：
+    1. 0.50 是余弦相似度阈值，只作用于向量通道，BM25 分数不能套用这个阈值。
+    2. 向量通道先取 vector_recall_k 个再按阈值过滤；因为结果已按相似度降序，
+       第 N 名之后的分数只会更低，所以这与“先阈值过滤再取 Top-N”等价。
+    3. rerank_candidate_k 是进入精排的预算上限，不是相关性阈值；
+       真正的取舍发生在 rerank_top_k。
     返回 (候选块, 知识库是否有候选)，第二个值用来保留“有文档但都不相关”的提示语义。
     """
     dense_chunks = await VectorService.search_similar(
-        db, query, user_id, top_k=settings.rerank_candidate_k
+        db, query, user_id, top_k=settings.vector_recall_k
     )
     dense_hits = [
         c for c in dense_chunks
@@ -169,7 +175,7 @@ async def _retrieve_knowledge_chunks(query: str, db: AsyncSession, user_id: str)
     has_candidates = has_candidates or bool(bm25_chunks)
     fused = _rrf_fuse({"dense": dense_hits, "bm25": bm25_chunks}, k=settings.rrf_k)
     #融合结果仍限制在 rerank_candidate_k 量级，避免候选翻倍拖慢 CPU 精排
-    return fused[:settings.hybrid_candidate_k], has_candidates
+    return fused[:settings.rerank_candidate_k], has_candidates
 
 
 def _rrf_fuse(ranked_channels: Dict[str, List[Dict[str, Any]]], k: int = 60) -> List[Dict[str, Any]]:

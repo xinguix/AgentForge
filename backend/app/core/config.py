@@ -11,10 +11,12 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     default_model: str = "deepseek-chat"
     default_user_id: str = "default_user"
-    #标定实测：相关块0.555~0.779，无关块≤0.447，取0.50居中留余量
+    #向量通道阈值：标定实测相关块0.555~0.779，无关块≤0.447，取0.50居中留余量
     vector_similarity_threshold: float = 0.50
-    #Rerank 精排:召回放宽到20个候选，cross-encoder精排后保留5个
-    #Bi-encoder:双编码器，向量检索（粗排，选出最相近的20个 ） Cross-encoder:交叉编码器，能理解语义
+    #向量通道召回数：pgvector 先取这么多个，再按阈值过滤
+    vector_recall_k: int = 20
+    #精排：融合去重后进入 cross-encoder 的候选上限，以及最终保留数
+    #注意：rerank_candidate_k 是精排预算，不是相关性阈值；真正的取舍在 rerank_top_k
     rerank_candidate_k: int = 20
     rerank_top_k: int = 5
 
@@ -23,7 +25,6 @@ class Settings(BaseSettings):
     hybrid_enabled: bool = True
     bm25_top_k: int = 20          #BM25 通道召回候选数
     rrf_k: int = 60               #RRF 的排名平滑常数，通常取 60
-    hybrid_candidate_k: int = 20  #融合去重后进入 rerank 的候选上限
 
     class Config:
         env_file = ".env"

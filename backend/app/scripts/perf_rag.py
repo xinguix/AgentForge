@@ -5,7 +5,7 @@
 本脚本压的是真实的「知识库检索管道」——把 research.py 里的三步原样搬过来：
 
     1. embed   : bge-small-zh-v1.5 把 query 向量化（本地 CPU，SentenceTransformer 同步调用）
-    2. sql     : pgvector 余弦相似度粗召回 Top-20（rerank_candidate_k）
+    2. sql     : pgvector 余弦相似度粗召回 Top-20（vector_recall_k）
     3. rerank  : 过 0.50 相似度阈值后，bge-reranker-base cross-encoder 逐对精排取 Top-5
 
 目的：定位并发下的真实瓶颈，并给出可复现的数字，而不是凭记忆写结论。
@@ -61,7 +61,7 @@ async def retrieve(db, query, do_rerank=True):
                DocumentChunk.embedding.cosine_distance(emb).label("distance"))
         .where(DocumentChunk.user_id == settings.default_user_id)
         .order_by("distance")
-        .limit(settings.rerank_candidate_k)
+        .limit(settings.vector_recall_k)
     )
     rows = (await db.execute(stmt)).all()
     chunks = [{
