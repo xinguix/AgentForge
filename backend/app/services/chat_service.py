@@ -63,7 +63,6 @@ class ChatService:
             answer = ai_messages[-1].content if ai_messages else None
         if not answer:
             raise ValueError("AI没有返回任何消息")
-        last_ai_message = ai_messages[-1]
 
         new_task.status = TaskStatus.COMPLETED
         new_task.output = answer

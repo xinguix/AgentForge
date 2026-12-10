@@ -1,0 +1,7 @@
+# 统一用 LF，避免 Windows 的 CRLF 把每个文件都标成"已修改"
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

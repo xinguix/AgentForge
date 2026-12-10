@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     rerank_candidate_k: int = 20
     rerank_top_k: int = 5
 
+    #混合检索：向量（语义）+ BM25（关键词）双通道召回，RRF 融合后再精排
+    #hybrid_enabled=False 时退回纯向量检索，方便对比和回滚
+    hybrid_enabled: bool = True
+    bm25_top_k: int = 20          #BM25 通道召回候选数
+    rrf_k: int = 60               #RRF 的排名平滑常数，通常取 60
+    hybrid_candidate_k: int = 20  #融合去重后进入 rerank 的候选上限
+
     class Config:
         env_file = ".env"
         extra = "ignore"   #忽略多余的env变量

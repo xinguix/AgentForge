@@ -11,6 +11,7 @@ import asyncio
 
 from ..models.document_chunk import DocumentChunk
 from ..core.config import settings
+from .bm25_service import invalidate_bm25_index
 
 #1.全局单例Embedding 模型（懒加载）
 _embedding_model = None
@@ -96,6 +97,9 @@ class VectorService:
         #add_all批量注册对象，commit时一次性写库（比逐条插入快）
         await db.commit()
 
+        #新块入库后 BM25 索引立即失效，下一次查询自动重建，避免关键词召回漏掉新文档
+        await invalidate_bm25_index(user_id)
+
         return len(chunk_objs)
 
     @staticmethod
@@ -122,7 +126,9 @@ class VectorService:
 
         result = await db.execute(stmt)
         rows = result.all()
-        return [{"content" : row.DocumentChunk.content,
+        #返回 id：混合检索要按 chunk_id 去重，而不是按内容字符串
+        return [{"id": row.DocumentChunk.id,
+                 "content" : row.DocumentChunk.content,
                  "source_file" : row.DocumentChunk.source_file,
                  "page_number" : (row.DocumentChunk.chunk_metadata or {}).get("page_number"),
                  "heading" : (row.DocumentChunk.chunk_metadata or {}).get("heading"),
@@ -167,4 +173,8 @@ class VectorService:
         )
         result = await db.execute(stmt)
         await db.commit()
+
+        #删除后同步清掉 BM25 缓存，否则内存索引里仍留着已删除文档
+        await invalidate_bm25_index(user_id)
+
         return result.rowcount or 0

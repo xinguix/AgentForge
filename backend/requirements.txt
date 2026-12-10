@@ -26,6 +26,10 @@ pgvector==0.3.1
 # 文本分块
 langchain-text-splitters==1.1.2
 
+# 混合检索：BM25 关键词召回 + 中文分词
+rank-bm25==0.2.2
+jieba==0.42.1
+
 # 本地 Embedding 模型（BGE 系列）
 sentence-transformers==3.0.1
 flagembedding==1.4.0

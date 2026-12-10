@@ -17,6 +17,7 @@ from sqlalchemy import event  # noqa: E402
 
 from app.core.database import engine, AsyncSessionLocal, Base  # noqa: E402
 from app.models.user import User  # noqa: E402
+from app.services.bm25_service import invalidate_bm25_index  # noqa: E402
 
 # 关掉 SQLAlchemy 的 echo，避免测试输出被 SQL 刷屏
 engine.echo = False
@@ -59,6 +60,8 @@ async def _reset_schema():
 async def clean_db():
     """自动执行：每个测试用例前重建 schema + seed 默认用户"""
     await _reset_schema()
+    #测试库每次重建，BM25 内存索引也要清空，否则会用到上一个用例的旧块
+    await invalidate_bm25_index()
     yield
 
 

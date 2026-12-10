@@ -15,6 +15,9 @@ from ..tools.search_tool import web_search
 from ..schemas.plan import PlanStep
 import json
 import logging
+from typing import Any, Dict, List
+
+from ..services.bm25_service import BM25Service
 
 logger = logging.getLogger(__name__)
 
@@ -142,27 +145,84 @@ async def research_node(state: AgentState, config: RunnableConfig) -> dict:
             )
         raise
 
+async def _retrieve_knowledge_chunks(query: str, db: AsyncSession, user_id: str) -> tuple[List[Dict[str, Any]], bool]:
+    """
+    知识库召回：
+    - hybrid_enabled=True：向量（语义）+ BM25（关键词）双通道，RRF 融合后进 rerank；
+    - hybrid_enabled=False：退回纯向量检索，行为与改造前完全一致。
+    注意：0.50 是余弦相似度阈值，只作用于向量通道，BM25 分数不能套用这个阈值。
+    返回 (候选块, 知识库是否有候选)，第二个值用来保留“有文档但都不相关”的提示语义。
+    """
+    dense_chunks = await VectorService.search_similar(
+        db, query, user_id, top_k=settings.rerank_candidate_k
+    )
+    dense_hits = [
+        c for c in dense_chunks
+        if c.get("score", 0.0) >= settings.vector_similarity_threshold
+    ]
+    has_candidates = bool(dense_chunks)
+
+    if not settings.hybrid_enabled:
+        return dense_hits, has_candidates
+
+    bm25_chunks = await BM25Service.search(db, query, user_id, top_k=settings.bm25_top_k)
+    has_candidates = has_candidates or bool(bm25_chunks)
+    fused = _rrf_fuse({"dense": dense_hits, "bm25": bm25_chunks}, k=settings.rrf_k)
+    #融合结果仍限制在 rerank_candidate_k 量级，避免候选翻倍拖慢 CPU 精排
+    return fused[:settings.hybrid_candidate_k], has_candidates
+
+
+def _rrf_fuse(ranked_channels: Dict[str, List[Dict[str, Any]]], k: int = 60) -> List[Dict[str, Any]]:
+    """
+    RRF（倒数排名融合）：只看每个块在各通道里的名次，不直接相加原始分数。
+    这样 BM25 分数（0~几十）和余弦相似度（0~1）的量纲差异不会让某一路单方面主导。
+    """
+    fused_scores: Dict[str, float] = {}
+    chunks_by_id: Dict[str, Dict[str, Any]] = {}
+    matched_channels: Dict[str, List[str]] = {}
+
+    for channel, chunks in ranked_channels.items():
+        for rank, chunk in enumerate(chunks, start=1):
+            #向量和 BM25 都已返回 id；兜底用 source_file+content 保证不会因缺 id 崩掉
+            chunk_id = chunk.get("id") or f"{chunk.get('source_file', '')}\x00{chunk.get('content', '')}"
+            fused_scores[chunk_id] = fused_scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
+            if chunk_id not in chunks_by_id:
+                chunks_by_id[chunk_id] = dict(chunk)
+                matched_channels[chunk_id] = []
+            matched_channels[chunk_id].append(channel)
+
+    ordered = sorted(fused_scores.items(), key=lambda item: item[1], reverse=True)
+    fused: List[Dict[str, Any]] = []
+    for chunk_id, rrf_score in ordered:
+        item = chunks_by_id[chunk_id]
+        item["rrf_score"] = round(rrf_score, 6)
+        item["score"] = item["rrf_score"]  #兼容原有 score 字段，方便 Trace 查看
+        item["matched_channels"] = matched_channels[chunk_id]
+        fused.append(item)
+    return fused
+
+
 async def hybrid_search(query: str, db: AsyncSession, user_id: str=settings.default_user_id, use_web: bool = True, use_kb: bool=True) -> str:
     """
-    混合检索：按开关决定检索通道（联网、知识库、双查），返回整合后的文本摘要
+    混合检索：按开关决定检索通道（联网、知识库、双查），返回整合后的文本摘要。
+    知识库通道内部再分向量与 BM25 两路召回，RRF 融合后统一交给 rerank 精排。
     """
     results =[]
     web_result = None
     internal_chunks = None
+    knowledge_available = False
     if use_web and use_kb:
-        web_result, internal_chunks = await asyncio.gather(
+        web_result, (internal_chunks, knowledge_available) = await asyncio.gather(
             web_search(query, max_results=2),
-            VectorService.search_similar(db, query, user_id, top_k=settings.rerank_candidate_k),#candidate:候选
+            _retrieve_knowledge_chunks(query, db, user_id),
         )
     elif use_web:
         web_result = await web_search(query, max_results=2)
     elif use_kb:
-        internal_chunks = await VectorService.search_similar(db, query, user_id, top_k=settings.rerank_candidate_k)
+        internal_chunks, knowledge_available = await _retrieve_knowledge_chunks(query, db, user_id)
 
-    if internal_chunks:
-        hits = [c for c in internal_chunks
-                if c.get("score", 0.0) >= settings.vector_similarity_threshold]
-        hits = rerank_chunks(query, hits, top_k=settings.rerank_top_k)
+    if use_kb and (internal_chunks or knowledge_available):
+        hits = rerank_chunks(query, internal_chunks or [], top_k=settings.rerank_top_k)
         if hits:
             results.append("【企业内部知识库】")
             for chunk in hits:
