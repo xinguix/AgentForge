@@ -10,12 +10,18 @@ import os
 os.environ["DATABASE_URL"] = (
     "postgresql+asyncpg://postgres:postgres123@postgres:5432/agentforge"
 )
+# 演示登录的固定账号；测试环境不依赖本机 .env
+os.environ.setdefault("DEMO_USERNAME", "tester")
+os.environ.setdefault("DEMO_PASSWORD", "test-password")
 
 import pytest_asyncio  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy import event  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.core.database import engine, AsyncSessionLocal, Base  # noqa: E402
+from app.main import app  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.bm25_service import invalidate_bm25_index  # noqa: E402
 
@@ -86,3 +92,17 @@ async def fake_web(monkeypatch):
 
     monkeypatch.setattr("app.core.research.web_search", _fake_web)
     return calls
+
+
+@pytest_asyncio.fixture
+async def auth_headers():
+    """登录演示账号，返回带 Bearer token 的请求头。"""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/api/v1/auth/login", json={
+            "username": settings.demo_username,
+            "password": settings.demo_password,
+        })
+        assert resp.status_code == 200, resp.text
+        token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}

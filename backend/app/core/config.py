@@ -11,6 +11,27 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com/v1"
     default_model: str = "deepseek-chat"
     default_user_id: str = "default_user"
+
+    #Tavily 联网搜索：默认直连；只有填了 TAVILY_PROXY 才走代理
+    tavily_api_key: str = ""
+    tavily_proxy: str = ""
+
+    #演示登录：固定账号 + Redis 会话 token（面试展示用）
+    #这不是完整用户体系；所有登录成功的请求都映射到 default_user 共享工作区
+    demo_username: str = "demo"
+    demo_password: str = "agentforge-demo-2026"
+    access_token_expire_minutes: int = 480
+
+    #飞书文档接入（面试演示：单篇导入）
+    #feishu=飞书中国版；lark=Lark 国际版；也可以填完整 base url
+    feishu_app_id: str = ""
+    feishu_app_secret: str = ""
+    feishu_domain: str = "feishu"
+    #单篇正文上限，避免超大文档把本地 embedding 拖死；超出会截断并在响应里标注
+    feishu_max_doc_chars: int = 200000
+    #后续整库同步再启用
+    feishu_wiki_space_id: str = ""
+
     #向量通道阈值：标定实测相关块0.555~0.779，无关块≤0.447，取0.50居中留余量
     vector_similarity_threshold: float = 0.50
     #向量通道召回数：pgvector 先取这么多个，再按阈值过滤

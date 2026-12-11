@@ -6,7 +6,7 @@ from sqlalchemy import select, delete, func
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from sentence_transformers import SentenceTransformer
 import numpy as np
-from typing import Dict, List,Any
+from typing import Dict, List,Any, Optional
 import asyncio
 
 from ..models.document_chunk import DocumentChunk
@@ -48,11 +48,15 @@ class VectorService:
         file_name: str,
         pages: List[tuple[int, str]],
         user_id: str = settings.default_user_id,
-        metadata: Dict[str, Any] = None
+        metadata: Dict[str, Any] = None,
+        replace_metadata: Optional[Dict[str, str]] = None,
     ) -> int:
         """
         将文档内容分块、向量化、存入数据库
         返回：插入的块数量
+
+        replace_metadata：可选，按 metadata 键值删除旧块后再写入。
+        飞书重同步用它按 feishu_doc_token 做幂等替换；删除和插入在同一个事务里。
         """
         #1.分块
         splitter = get_text_splitter()
@@ -92,7 +96,17 @@ class VectorService:
                 chunk_index += 1
 
         if not chunk_objs:
+            #飞书文档被清空时也要删掉旧块，否则旧答案会残留在知识库里
+            if replace_metadata:
+                await db.execute(VectorService._replace_filter(user_id, replace_metadata))
+                await db.commit()
+                await invalidate_bm25_index(user_id)
             return 0
+
+        if replace_metadata:
+            #删除旧版本和插入新版本在同一个事务里，避免重同步中途失败留下空知识库
+            await db.execute(VectorService._replace_filter(user_id, replace_metadata))
+
         db.add_all(chunk_objs)
         #add_all批量注册对象，commit时一次性写库（比逐条插入快）
         await db.commit()
@@ -101,6 +115,18 @@ class VectorService:
         await invalidate_bm25_index(user_id)
 
         return len(chunk_objs)
+
+    @staticmethod
+    def _replace_filter(user_id: str, replace_metadata: Dict[str, str]):
+        """构造按 metadata 键值删除旧块的 where 条件。"""
+        conditions = [
+            DocumentChunk.chunk_metadata.op("->>")(key) == value
+            for key, value in replace_metadata.items()
+        ]
+        return delete(DocumentChunk).where(
+            DocumentChunk.user_id == user_id,
+            *conditions,
+        )
 
     @staticmethod
     async def search_similar(
@@ -145,6 +171,9 @@ class VectorService:
             func.count(DocumentChunk.id).label("chunk_count"),
             func.sum(func.length(DocumentChunk.content)).label("total_chars"),
             func.max(DocumentChunk.created_at).label("last_time"),
+            #目前来源信息只存在 chunk metadata 里，按文件聚合时取任意一条即可
+            func.max(DocumentChunk.chunk_metadata.op("->>")("source")).label("source"),
+            func.max(DocumentChunk.chunk_metadata.op("->>")("feishu_url")).label("source_url"),
         ).where(
             DocumentChunk.user_id == user_id
         ).group_by(
@@ -160,6 +189,8 @@ class VectorService:
                 "chunk_count": row.chunk_count,
                 "total_chars": int(row.total_chars or 0),
                 "last_time": row.last_time.strftime("%Y-%m-%d %H:%M:%S") if row.last_time else "",
+                "source": row.source or "upload",
+                "url": row.source_url or "",
             }
             for row in rows
         ]

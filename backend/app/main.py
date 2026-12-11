@@ -1,14 +1,15 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from sqlalchemy import text
 
+from .core.auth import require_auth
 from .core.config import settings
 from .core.database import engine, Base
 from .core.redis_client import get_redis, close_redis
 from .core.graph import get_graph, get_postgres_checkpointer
 from .models import *
-from .api.v1 import agents, chat, tasks, documents
+from .api.v1 import agents, auth, chat, tasks, documents, feishu
 
 #配置日志（PyCharm底部的Run窗口会显示这些彩色日志）
 logging.basicConfig(level=logging.INFO,format='%(asctime)s - %(levelname)s - %(message)s')
@@ -54,12 +55,14 @@ async def lifespan(app: FastAPI):
     logger.info(f"{settings.project_name}数据库连接已释放")
 
 app = FastAPI(title=settings.project_name,lifespan=lifespan)
-#挂载V1路由
-app.include_router(agents.router, prefix="/api/v1")
-app.include_router(chat.router, prefix="/api/v1")
-app.include_router(tasks.router,prefix="/api/v1")
 
-app.include_router(documents.router, prefix="/api/v1")
+#演示登录：/auth/login 公开，其余业务路由统一要求 Bearer token
+app.include_router(auth.router, prefix="/api/v1")
+app.include_router(agents.router, prefix="/api/v1", dependencies=[Depends(require_auth)])
+app.include_router(chat.router, prefix="/api/v1", dependencies=[Depends(require_auth)])
+app.include_router(tasks.router, prefix="/api/v1", dependencies=[Depends(require_auth)])
+app.include_router(documents.router, prefix="/api/v1", dependencies=[Depends(require_auth)])
+app.include_router(feishu.router, prefix="/api/v1", dependencies=[Depends(require_auth)])
 
 @app.get("/health")
 async def health_check():

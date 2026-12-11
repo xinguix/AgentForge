@@ -3,12 +3,46 @@
    后端基地址统一走 nginx 代理 /api/
    ============================================================ */
 
+/* ============ 演示登录 token ============ */
+const AUTH_TOKEN_KEY = "agentforge_demo_token";
+
+function getToken() { return localStorage.getItem(AUTH_TOKEN_KEY) || ""; }
+function setToken(token) { localStorage.setItem(AUTH_TOKEN_KEY, token); }
+function clearToken() { localStorage.removeItem(AUTH_TOKEN_KEY); }
+
+async function authFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const token = getToken();
+  if (token) headers.set("Authorization", "Bearer " + token);
+
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401) {
+    clearToken();
+    window.dispatchEvent(new Event("auth:required"));
+  }
+  return res;
+}
+
 const API = {
   health: () => fetch("/api/health").then(r => r.json()),
 
+  // —— 演示登录 ——
+  login: (username, password) =>
+    fetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    }).then(handleRes),
+  me: () => authFetch("/api/v1/auth/me").then(handleRes),
+  logout: async () => {
+    try { await authFetch("/api/v1/auth/logout", { method: "POST" }); }
+    catch { /* token 可能已过期，忽略 */ }
+    finally { clearToken(); }
+  },
+
   // —— 对话 ——
   chatStream: (body, onEvent, signal) =>
-    fetch("/api/v1/chat/stream", {
+    authFetch("/api/v1/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -38,7 +72,7 @@ const API = {
     }),
 
   chatOnce: body =>
-    fetch("/api/v1/chat", {
+    authFetch("/api/v1/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -46,39 +80,48 @@ const API = {
 
   // —— 任务 ——
   createTask: body =>
-    fetch("/api/v1/tasks/plan", {
+    authFetch("/api/v1/tasks/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }).then(handleRes),
 
-  listTasks: () => fetch("/api/v1/tasks/").then(handleRes),
-  getTask: id => fetch(`/api/v1/tasks/${id}`).then(handleRes),
-  getTaskStatus: id => fetch(`/api/v1/tasks/${id}/status`).then(handleRes),
+  listTasks: () => authFetch("/api/v1/tasks/").then(handleRes),
+  getTask: id => authFetch(`/api/v1/tasks/${id}`).then(handleRes),
+  getTaskStatus: id => authFetch(`/api/v1/tasks/${id}/status`).then(handleRes),
   resumeTask: id =>
-    fetch(`/api/v1/tasks/${id}/resume`, { method: "POST" }).then(handleRes),
-  getTrace: id => fetch(`/api/v1/tasks/${id}/trace`).then(handleRes),
-  getTraceRaw: id => fetch(`/api/v1/tasks/${id}/trace/raw`).then(handleRes),
+    authFetch(`/api/v1/tasks/${id}/resume`, { method: "POST" }).then(handleRes),
+  getTrace: id => authFetch(`/api/v1/tasks/${id}/trace`).then(handleRes),
+  getTraceRaw: id => authFetch(`/api/v1/tasks/${id}/trace/raw`).then(handleRes),
 
   // —— 知识库 ——
   uploadDoc: file => {
     const fd = new FormData();
     fd.append("file", file);
-    return fetch("/api/v1/documents/upload", { method: "POST", body: fd }).then(handleRes);
+    return authFetch("/api/v1/documents/upload", { method: "POST", body: fd }).then(handleRes);
   },
-  listDocuments: () => fetch("/api/v1/documents/").then(handleRes),
+  listDocuments: () => authFetch("/api/v1/documents/").then(handleRes),
   deleteDocument: name =>
-    fetch(`/api/v1/documents/${encodeURIComponent(name)}`, { method: "DELETE" }).then(handleRes),
+    authFetch(`/api/v1/documents/${encodeURIComponent(name)}`, { method: "DELETE" }).then(handleRes),
+
+  // —— 飞书文档（单篇导入 / 重同步）——
+  feishuStatus: () => authFetch("/api/v1/feishu/status").then(handleRes),
+  importFeishuDoc: url =>
+    authFetch("/api/v1/feishu/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    }).then(handleRes),
 
   // —— Agents ——
-  listAgents: () => fetch("/api/v1/agents/").then(handleRes),
+  listAgents: () => authFetch("/api/v1/agents/").then(handleRes),
   createAgent: body =>
-    fetch("/api/v1/agents/", {
+    authFetch("/api/v1/agents/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }).then(handleRes),
-  deleteAgent: id => fetch(`/api/v1/agents/${id}`, { method: "DELETE" }).then(handleRes),
+  deleteAgent: id => authFetch(`/api/v1/agents/${id}`, { method: "DELETE" }).then(handleRes),
 };
 
 async function handleRes(r) {

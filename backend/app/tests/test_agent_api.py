@@ -12,14 +12,14 @@ from app.main import app
 from app.models.agent import Agent
 
 
-async def test_agent_api_model_tools_roundtrip():
+async def test_agent_api_model_tools_roundtrip(auth_headers):
     """建 agent → 校验响应与 DB 落库 → 删除，完整闭环"""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         name = f"t-{uuid.uuid4().hex[:8]}"
 
         # 1. 创建
-        resp = await client.post("/api/v1/agents/", json={
+        resp = await client.post("/api/v1/agents/", headers=auth_headers, json={
             "name": name,
             "model": "deepseek-v4-flash",
             "description": "pytest roundtrip",
@@ -40,5 +40,5 @@ async def test_agent_api_model_tools_roundtrip():
             assert row.tools == ["web_search"]
 
         # 3. 删除
-        resp_del = await client.delete(f"/api/v1/agents/{agent_id}")
+        resp_del = await client.delete(f"/api/v1/agents/{agent_id}", headers=auth_headers)
         assert resp_del.status_code == 204

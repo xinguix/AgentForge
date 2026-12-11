@@ -15,6 +15,8 @@ function topBar(on) {
 /* 任务列表筛选状态 */
 let taskFilter = "all";
 let taskSearch = "";
+/* 飞书导入是否已配置（由 /feishu/status 决定） */
+let feishuConfigured = false;
 
 /* ============ 视图切换 ============ */
 function switchView(name) {
@@ -58,9 +60,11 @@ function saveChatHistory() {
 
 function renderChatHistory() {
   const box = $("#chatMessages");
+  // 先保留空态节点，清空容器后它就不在 DOM 里了
+  const empty = box.querySelector(".chat-empty");
   box.innerHTML = "";
   if (!chatState.history.length) {
-    box.innerHTML = $("#chatMessages").querySelector(".chat-empty").outerHTML;
+    if (empty) box.appendChild(empty);
     return;
   }
   chatState.history.forEach(m => appendMsg(m.role, m.content, false));
@@ -572,6 +576,92 @@ function bindDropzone() {
   });
 }
 
+function showKbResult(res) {
+  const result = $("#kbResult");
+  if (!result) return;
+  result.hidden = false;
+  $("#kbStats").innerHTML = `
+    <div><dt>${res.char_count}</dt><dd>字符数</dd></div>
+    <div><dt>${res.chunk_count}</dt><dd>向量分块</dd></div>`;
+  $("#kbPreview").textContent = res.content_preview || "(无预览内容)";
+}
+
+/* ============ 飞书文档：单篇导入 / 重同步 ============ */
+function bindFeishuImport() {
+  const input = $("#feishuUrl");
+  const btn = $("#feishuImportBtn");
+  if (!input || !btn) return;
+  btn.addEventListener("click", importFeishuDoc);
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      importFeishuDoc();
+    }
+  });
+  refreshFeishuStatus();
+}
+
+async function refreshFeishuStatus() {
+  const hint = $("#feishuHint");
+  const input = $("#feishuUrl");
+  const btn = $("#feishuImportBtn");
+  try {
+    const status = await API.feishuStatus();
+    feishuConfigured = !!status.configured;
+    if (input) input.disabled = !feishuConfigured;
+    if (btn) btn.disabled = !feishuConfigured;
+    if (hint) {
+      hint.classList.toggle("warn", !feishuConfigured);
+      hint.textContent = feishuConfigured
+        ? "支持 /docx/ 和 /wiki/ 链接；需先把应用加为文档协作者"
+        : "未配置飞书应用：请在 .env 填写 FEISHU_APP_ID / FEISHU_APP_SECRET 并重启 backend";
+    }
+  } catch (e) {
+    feishuConfigured = false;
+    if (input) input.disabled = true;
+    if (btn) btn.disabled = true;
+    if (hint) {
+      hint.classList.add("warn");
+      hint.textContent = "飞书状态检查失败：" + e.message;
+    }
+  }
+}
+
+async function importFeishuDoc() {
+  if (!feishuConfigured) {
+    toast("飞书应用未配置，请先填写 .env", "err");
+    return;
+  }
+  const input = $("#feishuUrl");
+  const btn = $("#feishuImportBtn");
+  const url = input.value.trim();
+  if (!url) {
+    toast("请先粘贴飞书文档链接", "err");
+    input.focus();
+    return;
+  }
+
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  btn.textContent = "导入中…";
+  try {
+    const res = await API.importFeishuDoc(url);
+    if (res.chunk_count > 0) {
+      toast(`飞书文档已入库：${res.title}（${res.chunk_count} 块）`, "ok");
+    } else {
+      toast(`文档内容为空，已清除旧索引：${res.title}`, "info");
+    }
+    input.value = "";
+    showKbResult(res);
+    refreshDocList();
+  } catch (e) {
+    toast("飞书导入失败：" + e.message, "err");
+  } finally {
+    btn.disabled = !feishuConfigured;
+    btn.textContent = oldText || "导入";
+  }
+}
+
 async function uploadDoc(file) {
   if (!file) return;
   const prog = $("#kbProgress");
@@ -608,12 +698,7 @@ async function uploadDoc(file) {
     txt.textContent = "解析 + 向量化完成，共 " + res.chunk_count + " 块";
     setTimeout(() => { prog.hidden = true; }, 1600);
 
-    const result = $("#kbResult");
-    result.hidden = false;
-    $("#kbStats").innerHTML = `
-      <div><dt>${res.char_count}</dt><dd>字符数</dd></div>
-      <div><dt>${res.chunk_count}</dt><dd>向量分块</dd></div>`;
-    $("#kbPreview").textContent = res.content_preview || "(无预览内容)";
+    showKbResult(res);
     toast("文档已入库：" + file.name, "ok");
     refreshDocList();
   } catch (e) {
@@ -636,17 +721,33 @@ async function refreshDocList() {
       box.innerHTML = '<div class="list-empty">暂无文档，先上传一个</div>';
       return;
     }
-    box.innerHTML = docs.map(d => `
+    box.innerHTML = docs.map(d => {
+      const isFeishu = d.source === "feishu";
+      const link = d.url
+        ? `<a class="doc-link" href="${escapeHtml(d.url)}" target="_blank" rel="noopener noreferrer">原文</a>`
+        : "";
+      const resync = isFeishu && d.url
+        ? `<button class="btn-resync" data-url="${escapeHtml(d.url)}" title="重新拉取飞书文档">重同步</button>`
+        : "";
+      return `
       <div class="doc-row">
         <div class="doc-main">
-          <span class="doc-name" title="${escapeHtml(d.file_name)}">${escapeHtml(d.file_name)}</span>
+          <div class="doc-title-row">
+            <span class="doc-source ${isFeishu ? "feishu" : ""}">${isFeishu ? "飞书" : "本地"}</span>
+            <span class="doc-name" title="${escapeHtml(d.file_name)}">${escapeHtml(d.file_name)}</span>
+            ${link}
+          </div>
           <span class="doc-meta">${d.chunk_count} 块 · ${d.total_chars} 字符 · ${escapeHtml(d.last_time || "")}</span>
         </div>
-        <button class="btn-del" data-name="${escapeHtml(d.file_name)}" title="删除文档">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
-          删除
-        </button>
-      </div>`).join("");
+        <div class="doc-actions">
+          ${resync}
+          <button class="btn-del" data-name="${escapeHtml(d.file_name)}" title="删除文档">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+            删除
+          </button>
+        </div>
+      </div>`;
+    }).join("");
     box.querySelectorAll(".btn-del").forEach(btn => {
       btn.addEventListener("click", async () => {
         const name = btn.dataset.name;
@@ -656,6 +757,24 @@ async function refreshDocList() {
           toast("文档已删除", "ok");
           refreshDocList();
         } catch (err) { toast("删除失败：" + err.message, "err"); }
+      });
+    });
+    box.querySelectorAll(".btn-resync").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const url = btn.dataset.url;
+        const oldText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "同步中…";
+        try {
+          const res = await API.importFeishuDoc(url);
+          toast(`已重新同步：${res.title}（${res.chunk_count} 块）`, "ok");
+          refreshDocList();
+        } catch (err) {
+          toast("重新同步失败：" + err.message, "err");
+        } finally {
+          btn.disabled = false;
+          btn.textContent = oldText;
+        }
       });
     });
   } catch (e) {
@@ -721,9 +840,89 @@ async function refreshAgentList() {
 }
 
 /* ============================================================
-   初始化
+   演示登录门禁
    ============================================================ */
-function init() {
+function showAuth(message = "") {
+  const overlay = $("#authOverlay");
+  if (overlay) overlay.hidden = false;
+  const userRow = $("#userRow");
+  if (userRow) userRow.hidden = true;
+  const err = $("#loginError");
+  if (err) err.textContent = message;
+  const user = $("#loginUser");
+  if (user) setTimeout(() => user.focus(), 60);
+}
+
+function hideAuth() {
+  const overlay = $("#authOverlay");
+  if (overlay) overlay.hidden = true;
+}
+
+function bindAuth() {
+  const form = $("#loginForm");
+  if (form) {
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const btn = $("#loginBtn");
+      const err = $("#loginError");
+      const username = $("#loginUser").value.trim();
+      const password = $("#loginPass").value;
+
+      err.textContent = "";
+      btn.disabled = true;
+      btn.textContent = "验证中…";
+      try {
+        const data = await API.login(username, password);
+        setToken(data.access_token);
+        location.reload();
+      } catch (ex) {
+        err.textContent = ex.message || "登录失败";
+        btn.disabled = false;
+        btn.textContent = "进入系统";
+      }
+    });
+  }
+
+  const logoutBtn = $("#logoutBtn");
+  if (logoutBtn) {
+    logoutBtn.addEventListener("click", async () => {
+      await API.logout();
+      clearToken();
+      location.reload();
+    });
+  }
+
+  window.addEventListener("auth:required", () => {
+    showAuth("登录已过期，请重新登录");
+  });
+}
+
+async function init() {
+  bindAuth();
+
+  if (!getToken()) {
+    showAuth();
+    return;
+  }
+
+  try {
+    const me = await API.me();
+    $("#userName").textContent = me.username || "demo";
+    $("#userRow").hidden = false;
+    hideAuth();
+  } catch (ex) {
+    clearToken();
+    showAuth("登录状态已失效，请重新登录");
+    return;
+  }
+
+  initApp();
+}
+
+/* ============================================================
+   应用初始化（已登录）
+   ============================================================ */
+function initApp() {
   // 视图切换
   $$(".nav-item").forEach(b => b.addEventListener("click", () => switchView(b.dataset.view)));
 
@@ -774,6 +973,7 @@ function init() {
 
   // 知识库
   bindDropzone();
+  bindFeishuImport();
 
   // Agents
   $("#agentForm").addEventListener("submit", async e => {

@@ -148,9 +148,26 @@ docker compose up -d --build
 
 > `make build` 等价于前台执行 `docker compose up --build`，会占用当前终端；日常启动用 `make up`，重建用上面的 `docker compose up -d --build`。
 
-### 5. 初始化默认用户（首次必做）
+### 5. 演示登录与共享工作区（首次必做）
 
-项目当前是单用户模式，任务表外键指向固定的 `default_user`。空库第一次启动后执行一次：
+面试展示采用**固定演示账号 + Redis 会话 token**，不新增登录用户表、角色、ACL 或多租户。登录账号来自 `.env`：
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `DEMO_USERNAME` | `demo` | 演示用户名 |
+| `DEMO_PASSWORD` | `agentforge-demo-2026` | 演示密码；面试前可改 |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `480` | 会话有效期（分钟） |
+
+所有登录成功的请求都映射到固定的 `default_user`，也就是同一个演示工作区；不同人登录看到的是同一批任务、文档和 Agent。这是刻意的演示取舍，不是权限系统。
+
+登录示例：
+
+```powershell
+$body = '{"username":"demo","password":"agentforge-demo-2026"}'
+Invoke-RestMethod -Uri http://localhost:8000/api/v1/auth/login -Method Post -ContentType "application/json" -Body $body
+```
+
+空库第一次启动后仍要创建这个共享用户（任务/文档外键需要）：
 
 ```powershell
 docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agentforge -c "INSERT INTO users (id, username, email, hashed_password, is_active, created_at, updated_at) VALUES ('default_user','default_user','default@agentforge.local','placeholder',true,now(),now()) ON CONFLICT (id) DO NOTHING;"
@@ -160,8 +177,9 @@ docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agent
 
 | 检查 | 地址 / 命令 | 预期 |
 |---|---|---|
-| 前端 | <http://localhost:8080> | 能打开聊天页 |
+| 前端 | <http://localhost:8080> | 先显示登录页；用 `.env` 里的演示账号登录后进入聊天页 |
 | 健康检查 | <http://localhost:8080/api/health> | `{"status":"ok","env":"dev"}` |
+| 登录接口 | `POST /api/v1/auth/login` | 正确账号返回 `access_token`；错误账号返回 401 |
 | API 文档 | <http://localhost:8000/docs> | Swagger 能发请求 |
 | 容器状态 | `docker compose ps` | 四个服务均为 `healthy` |
 
@@ -175,6 +193,7 @@ docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agent
 | `make logs-backend` | `docker compose logs -f backend` | 跟踪后端日志 |
 | `make restart` | `docker compose restart` | 重启容器 |
 | `make shell` | `docker compose exec backend sh` | 进入后端容器 |
+| `make test` | `docker compose exec -T backend python -m pytest -q` | 后端测试（独立测试 schema） |
 | `make psql` | `docker compose exec -e PGPASSWORD=postgres123 postgres psql -U postgres -d agentforge` | 进入 PostgreSQL |
 | `make perf` | `docker compose exec backend python app/scripts/perf_health.py` | 健康接口压测 |
 | `make perf-rag` | `docker compose exec -e PYTHONPATH=/app -e PYTHONUTF8=1 backend python -m app.scripts.perf_rag` | 检索链路分层压测 |
@@ -183,26 +202,30 @@ Windows 没有 make 时，直接用右列的 `docker compose` 命令即可。若
 
 ### 网络与代理（重要）
 
-`docker-compose.yml` 默认给 backend 注入了：
+backend 容器**默认不设置全局代理**：DeepSeek、飞书等国内服务全部直连，避免代理没开时整个后端不可用。
 
-```yaml
-HTTP_PROXY=http://host.docker.internal:33210
-HTTPS_PROXY=http://host.docker.internal:33210
-NO_PROXY=postgres,redis,api.deepseek.com,localhost,127.0.0.1
+只有 Tavily 需要代理时，才在 `.env` 里单独配置：
+
+```dotenv
+TAVILY_PROXY=http://host.docker.internal:33210
 ```
 
-这是为了：
+- 不填或留空：Tavily 直连（国内通常不可用，属于预期）。
+- 填写后：只有 Tavily 请求走该代理，其他请求仍直连。
+- 代理软件必须监听 `0.0.0.0`（允许局域网）；只监听 `127.0.0.1` 时容器访问不到 `host.docker.internal`。
+- 改完执行 `docker compose up -d --force-recreate backend`。
 
-- 容器内的 **Tavily** 请求走宿主机代理；
-- 容器内的 **DeepSeek** 请求通过 `NO_PROXY` 直连。
+`git push` 走代理是宿主机行为，与容器无关，按需在本机配置：
 
-**如果你本机没有 33210 端口的代理**：
+```powershell
+git config --global http.proxy http://127.0.0.1:33210
+git config --global https.proxy http://127.0.0.1:33210
+# 不用时取消
+git config --global --unset http.proxy
+git config --global --unset https.proxy
+```
 
-1. 删除 `docker-compose.yml` 中的 `HTTP_PROXY` / `HTTPS_PROXY` 两行；或改成你的代理地址；
-2. 代理软件必须监听 `0.0.0.0`（允许局域网）；只监听 `127.0.0.1` 时容器访问不到 `host.docker.internal`；
-3. 修改后执行 `docker compose up -d --force-recreate backend`。
-
-只使用内部知识库、不需要联网检索时，可以不配代理。
+只使用内部知识库、不需要联网检索时，完全不配代理即可。
 
 ## 环境变量（.env）
 
@@ -216,7 +239,14 @@ NO_PROXY=postgres,redis,api.deepseek.com,localhost,127.0.0.1
 | `TAVILY_API_KEY` | 是 | `tvly-...` | Tavily 联网检索密钥 |
 | `DATABASE_URL` | 是 | `postgresql+asyncpg://postgres:postgres123@postgres:5432/agentforge` | 主机名用 compose 服务名 `postgres` |
 | `REDIS_URL` | 否 | `redis://redis:6379` | 任务状态快照 |
-| `DEFAULT_USER_ID` | 否 | `default_user` | 单用户模式固定用户 |
+| `DEFAULT_USER_ID` | 否 | `default_user` | 共享演示工作区的固定用户 ID；登录后所有请求映射到这里 |
+| `DEMO_USERNAME` | 否 | `demo` | 演示登录用户名 |
+| `DEMO_PASSWORD` | 否 | `agentforge-demo-2026` | 演示登录密码；面试前可改，改完重启 backend |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | 否 | `480` | Redis 会话有效期（分钟）；登出立即失效 |
+| `FEISHU_APP_ID` | 否 | `cli_...` | 飞书企业自建应用 App ID；不填则飞书导入不可用 |
+| `FEISHU_APP_SECRET` | 否 | `...` | 飞书应用 App Secret，只放后端 `.env` |
+| `FEISHU_DOMAIN` | 否 | `feishu` | `feishu`=中国版，`lark`=国际版，也可填完整 OpenAPI base url |
+| `FEISHU_MAX_DOC_CHARS` | 否 | `200000` | 单篇飞书正文上限；超出截断 |
 | `UPLOAD_DIR` | 否 | `./uploads` | 上传目录 |
 | `PROJECT_NAME` / `ENV` | 否 | `AgentForge` / `dev` | 项目名 / 运行环境 |
 | `VECTOR_SIMILARITY_THRESHOLD` | 否 | `0.50` | 向量召回阈值 |
@@ -225,9 +255,18 @@ NO_PROXY=postgres,redis,api.deepseek.com,localhost,127.0.0.1
 
 ## API 接口
 
+除 `/api/v1/auth/login` 和 `/api/health` 外，所有 `/api/v1/*` 接口都需要请求头：
+
+```text
+Authorization: Bearer <access_token>
+```
+
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/health` | 健康检查（nginx 映射到后端 `/health`） |
+| POST | `/api/v1/auth/login` | 演示账号登录，返回 Redis 会话 token |
+| GET | `/api/v1/auth/me` | 校验当前 token，返回演示身份 |
+| POST | `/api/v1/auth/logout` | 删除当前 Redis 会话 |
 | POST | `/api/v1/chat/` | 对话（走完整 LangGraph 工作流） |
 | POST | `/api/v1/chat/stream` | 对话（SSE 流式，走完整 LangGraph 图，`stream_mode=["messages","updates"]` 双流输出节点状态与 token） |
 | POST | `/api/v1/tasks/plan` | 创建任务并执行（Planner 自动拆解，同步返回） |
@@ -238,8 +277,10 @@ NO_PROXY=postgres,redis,api.deepseek.com,localhost,127.0.0.1
 | GET | `/api/v1/tasks/{id}/trace` | 执行轨迹汇总（节点数/总耗时/总 token） |
 | GET | `/api/v1/tasks/{id}/trace/raw` | 轨迹原始数据（含节点输入输出） |
 | POST | `/api/v1/documents/upload` | 上传文档（pdf/md/txt/docx）→ 解析 → 向量化入库 |
-| GET | `/api/v1/documents/` | 文档列表 |
+| GET | `/api/v1/documents/` | 文档列表（含来源和飞书原文链接） |
 | DELETE | `/api/v1/documents/{filename}` | 删除文档 |
+| GET | `/api/v1/feishu/status` | 飞书应用是否已配置 |
+| POST | `/api/v1/feishu/import` | 导入/重同步单篇飞书文档（`{"url": "..."}`） |
 | POST | `/api/v1/agents/` | 创建 Agent |
 | GET | `/api/v1/agents/` | Agent 列表 |
 | DELETE | `/api/v1/agents/{id}` | 删除 Agent |
@@ -255,6 +296,21 @@ NO_PROXY=postgres,redis,api.deepseek.com,localhost,127.0.0.1
 0.50 阈值不是拍脑袋定的，而是通过 6 组标定查询实测：相关块相似度区间 0.555~0.779、无关块 ≤0.447，取 0.50 居中留余量（见 `backend/app/scripts/calibrate.py`）。0.50 只作用于向量通道，BM25 分数不套这个阈值。向量通道先取 Top-20 再过滤，与“先过滤再取 Top-20”等价：结果已按相似度降序，第 20 名之后的分数只会更低；20 是召回/精排预算，不是相关性阈值。引用展示做溯源去重：块首行若与提取的标题重复则自动剔除，保证「来源 · 章节」展示不重复。
 
 补充：`vector_recall_k=20` 与 `rerank_candidate_k=20` 都是实测后的保守值。把进入精排的候选数降到 8~12 会丢 1~2 个本应进入 Top-5 的块，不建议为了省 2 秒牺牲召回；CPU 上更有效的优化是调整 rerank 的批处理方式，而不是减少候选。当前精排只做相对 Top-k，没有绝对相关性门控；评估集完成后会补 rerank 阈值，避免知识库无相关内容时硬答。Tavily 联网通道由 Agent 工具白名单控制，作为可选补充，内部资料始终优先。
+
+### 飞书文档导入（可选）
+
+面试演示支持**单篇飞书文档导入 + 手动重同步**：在「知识库」粘贴 `/docx/` 或 `/wiki/` 链接，后端用企业自建应用的 `tenant_access_token` 拉取正文，复用现有「分块 → 向量化 → pgvector + BM25」链路；重复导入按 `feishu_doc_token` 幂等替换旧块。
+
+申请应用、开权限、把应用加为文档协作者的完整步骤见 [`docs/feishu-setup.md`](docs/feishu-setup.md)。配置写入 `.env`：
+
+```dotenv
+FEISHU_APP_ID=cli_xxxxxxxxxxxxxxxx
+FEISHU_APP_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+FEISHU_DOMAIN=feishu          # feishu=飞书中国版；lark=Lark 国际版
+FEISHU_MAX_DOC_CHARS=200000   # 单篇正文上限，超出截断
+```
+
+未配置飞书应用时，前端会提示未配置，本地文件上传不受影响。当前只支持新版文档 `docx`；表格、多维表格和旧版 `/docs/` 链接暂不支持。这是演示级接入，没有文档级 ACL，所有登录用户仍共享 `default_user` 工作区。
 
 ## 自动化评估
 
@@ -297,6 +353,8 @@ make perf-rag    # 等价于 docker compose exec -e PYTHONPATH=/app -e PYTHONUTF
 |---|---|---|
 | `make : 无法将“make”项识别为 cmdlet...` | Windows 未安装 GNU make | 直接用 `docker compose` 等价命令；或安装 GNU make 后新开终端 |
 | backend `unhealthy`，日志 `ValidationError: database_url` | `.env` 缺少 `DATABASE_URL` | 从 `.env.example` 复制并补齐；`docker compose up -d --force-recreate backend` |
+| 页面停在登录页，接口返回 401 | 没有 token、token 过期，或 Redis 会话被清 | 重新登录；检查 `.env` 的 `DEMO_USERNAME` / `DEMO_PASSWORD` |
+| 改了 `DEMO_PASSWORD` 但登录失败 | backend 没重新加载 `.env` | `docker compose up -d --force-recreate backend` |
 | 日志提示离线模式找不到模型 | 模型没预下载，或缓存目录不是 `models/hf-cache/hub` | 按「预下载本地模型」重做；确认 `models--BAAI--*` 在 `hub` 下 |
 | `tasks_user_id_fkey` 违反，`default_user` 不存在 | 空库没有初始化默认用户 | 执行「初始化默认用户」SQL |
 | 上传 PDF 返回 413 | Nginx 默认请求体上限 1MB | 确认 `frontend/nginx.conf` 已挂载且 `client_max_body_size 50m`；重建 frontend |

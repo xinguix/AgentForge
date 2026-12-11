@@ -1,4 +1,4 @@
-.PHONY: help up down build logs logs-backend restart clean shell
+.PHONY: help up down build logs logs-backend restart clean shell test
 #申明后面的这些都是伪目标，不是真实的文件名，而是一个动作标签
 #为什么要写：如果当前目录下恰好存在一个名为 up 或 down 的普通文件，make 会误认为目标已是最新而不执行。.PHONY 强制 make 忽略文件存在性，每次都会执行对应命令。
 #@：前缀表示不显示命令本身，只显示后面的输出内容
@@ -40,6 +40,10 @@ clean:
 
 shell:
 	docker compose exec backend sh
+
+# 后端测试：pytest.ini 已配置 asyncio，直接跑即可
+test:
+	docker compose exec -T backend python -m pytest -q
 
 # 性能压测：容器内跑健康接口压测（200 次调用）
 perf:

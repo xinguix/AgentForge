@@ -12,7 +12,8 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt -
 #cache(缓存)  --no-cache-die : 装完立刻删掉安装包，为的是减小最终镜像体积
 #分层缓存：好处在于只要没加新库，这层就不变，docker直接拿缓存的“已安装依赖层”用，然后才复制代码变动
 
-#复制全部代码
+#复制 pytest 配置与全部代码
+COPY pytest.ini .
 COPY ./app /app/app
 
 #注意：这里的启动命令加了 --reload，方便本地改代码热更新

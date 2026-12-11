@@ -41,13 +41,13 @@ services:
     env_file:
       - .env
     environment:
-      - HTTP_PROXY=http://host.docker.internal:33210
-      - HTTPS_PROXY=http://host.docker.internal:33210
-      - NO_PROXY=postgres,redis,api.deepseek.com,localhost,127.0.0.1
+      #不再设置全局 HTTP(S)_PROXY：飞书/DeepSeek 直连，避免代理挂掉时全盘失败
+      #Tavily 需要代理时，在 .env 里单独配 TAVILY_PROXY
       - HF_HUB_OFFLINE=1
       - WATCHFILES_FORCE_POLLING=true
     volumes:
       - ./backend/app:/app/app
+      - ./backend/pytest.ini:/app/pytest.ini:ro
       - ./uploads:/app/uploads
       - ./models/hf-cache:/root/.cache/huggingface
     depends_on:
